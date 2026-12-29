@@ -1,2 +1,6 @@
 *.tar.gz
-*.tar.gz
+secrets.h
+__pycache__/
+venv/
+build/
+.DS_Store

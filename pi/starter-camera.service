@@ -1,0 +1,13 @@
+[Unit]
+Description=Starter camera page and time-lapse
+After=network.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/starter
+ExecStart=/usr/bin/python3 /home/pi/starter/app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

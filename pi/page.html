@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starter camera</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f1e7;--ink:#2d241c;--soft:#6d6054;--line:#d9cfbf;--card:#fffaf0;--go:#8a4b1f;--goink:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#1d1814;--ink:#f3eadc;--soft:#b9ab9a;--line:#43392f;--card:#29221c;--go:#e0a066;--goink:#24170c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:22px;margin:0 0 2px}
+#state{margin:0 0 12px;color:var(--soft)}
+#state.bad{color:#c0392b;font-weight:600}
+#frame{aspect-ratio:4/3;background:#000;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+#frame img,#frame video{width:100%;height:100%;object-fit:contain;display:block}
+#frame p{color:#ddd;padding:20px;text-align:center}
+#when{display:flex;justify-content:space-between;gap:12px;margin:10px 0 0;font-variant-numeric:tabular-nums}
+#when span:last-child{color:var(--soft);white-space:nowrap}
+#sensor{margin:4px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--go)}
+.row{display:flex;gap:10px;margin-top:12px}
+button,select{font:inherit;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;width:100%}
+button.main{background:var(--go);color:var(--goink);border-color:var(--go);font-weight:600}
+button:disabled{opacity:.55}
+label{display:block;margin-top:18px;color:var(--soft);font-size:15px}
+label select{appearance:none;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23988' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 16px center;padding-right:40px;margin-top:4px;color:var(--ink);font-size:17px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Starter camera</h1>
+<p id="state" role="status">Connecting…</p>
+<div id="frame"><p>No photos yet</p></div>
+<div id="when"><span></span><span></span></div>
+<input id="scrub" type="range" min="0" max="0" value="0" aria-label="Move through the photos">
+<p id="sensor" hidden></p>
+<div class="row"><button id="film"></button></div>
+<label>Showing<select id="runs"></select></label>
+<label id="oftenBox">Take a photo every<select id="often"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></label>
+<div class="row"><button id="go" class="main"></button><button id="snap">Take one photo</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let s=null,run=null,at=null,playing=false,busy=false,shown="";
+const stamp=n=>{const m=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(n);return m?new Date(m[1],m[2]-1,m[3],m[4],m[5],m[6]):null};
+const nice=d=>d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const label=r=>r.name=="sample"?"Sample: 2024 starter":r.name=="single"?"Single photos":nice(stamp(r.name));
+const cur=()=>s&&s.runs.find(r=>r.name==run);
+function draw(){
+  const err=s.error;$("state").className=err?"bad":"";
+  $("state").textContent=err?err:s.on?`On: a photo every ${s.minutes} minute${s.minutes==1?"":"s"}`:"Off: the camera isn't taking photos";
+  if(!cur())run=(s.runs[0]||{}).name||null;
+  const opts=s.runs.map(r=>r.name+"|"+r.photos.length).join();
+  if($("runs").dataset.k!=opts){$("runs").dataset.k=opts;$("runs").replaceChildren(...s.runs.map(r=>new Option(`${label(r)} (${r.photos.length})`,r.name)))}
+  if(run)$("runs").value=run;
+  const r=cur(),n=r?r.photos.length:0,i=at===null?n-1:Math.min(at,n-1);
+  $("scrub").hidden=n<2;$("scrub").max=Math.max(0,n-1);$("scrub").value=i;
+  if(r&&!playing){const src=`/photo/${r.name}/${r.photos[i]}`;if(shown!=src){shown=src;const im=new Image();im.alt="Photo of the starter";im.src=src;$("frame").replaceChildren(im)}
+    const d=stamp(r.photos[i]);$("when").children[0].textContent=d?nice(d):r.name=="sample"?"December 2024":"";$("when").children[1].textContent=`${i+1} of ${n}`}
+  const q=s.reading;$("sensor").hidden=!q;
+  if(q)$("sensor").textContent=q.age>600?`Sensors: nothing for ${q.age<7200?Math.round(q.age/60)+" minutes":Math.round(q.age/3600)+" hours"}`:[q.distance_mm===null?"No laser reading":`${q.distance_mm} mm to the starter`,q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ");
+  const making=s.making==run&&run;$("film").hidden=n<2||run=="single";$("film").disabled=!!s.making;
+  $("film").textContent=making?"Making the video…":playing?"Back to photos":r&&r.video&&!s.on?"Play time-lapse":s.videoFailed==run?"Video failed. Try again":"Make time-lapse video";
+  $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;
+}
+async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=await r.json();draw()}catch(e){$("state").className="bad";$("state").textContent="Can't reach the Pi. Is it on, and are you on your home Wi-Fi?"}}
+async function post(path,body){busy=true;if(s)draw();let bad=null;try{const r=await fetch(path,{method:"POST",headers:{"X-Starter":"1"},body:JSON.stringify(body||{})});const j=await r.json();if(r.ok)s=j;else bad=j.error}catch(e){bad="Can't reach the Pi"}busy=false;if(s)draw();if(bad){$("state").className="bad";$("state").textContent=bad}return !bad}
+$("scrub").oninput=e=>{playing=false;const n=cur().photos.length,v=+e.target.value;at=v==n-1?null:v;draw()};
+$("runs").onchange=e=>{run=e.target.value;at=null;playing=false;shown="";draw()};
+$("go").onclick=async()=>{const on=s.on;playing=false;if(await post(on?"/stop":"/start",{minutes:+$("often").value})&&!on)setTimeout(()=>{run=s.run;at=null;load()},6000)};
+$("snap").onclick=async()=>{$("snap").textContent="Taking it…";if(await post("/snap")){run="single";at=null;playing=false;draw()}$("snap").textContent="Take one photo"};
+$("film").onclick=()=>{const r=cur();if(playing){playing=false;shown="";draw()}else if(r.video&&!s.on){playing=true;shown="";const v=document.createElement("video");v.controls=v.autoplay=v.muted=v.playsInline=true;v.src=`/video/${run}?${r.photos.length}`;$("frame").replaceChildren(v);draw()}else post("/video",{run})};
+load();setInterval(()=>{if(!document.hidden&&!busy)load()},5000);
+</script>
+</body>
+</html>

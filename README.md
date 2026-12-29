@@ -1,169 +1,98 @@
-# Timelapse Project
+# Sourdough starter tracker
 
-This project contains scripts and resources for creating and analyzing timelapse videos, primarily focusing on plant growth and sourdough starter volume changes. The project uses a Raspberry Pi (Zero 2 W) and Arduino Uno for capturing and processing data, alongside Python scripts for analysis and visualization.
+Watches a jar of sourdough starter rise. A laser on the lid measures how far away the starter is, a small sensor reads temperature and humidity, and a camera takes photos and time-lapses. You check it all from a web page on your phone.
 
----
+The first version, from December 2024, used an Arduino Uno and a camera. The current one started in December 2026 and swaps the Uno for an ESP32, which adds the laser and sends its readings over Wi-Fi. It still uses the Raspberry Pi and camera.
 
-## Project Overview
-The `timelapse-project` repository supports:
-- **Image Capture:** Automated photo capture with the Raspberry Pi and data logging (e.g., temperature and humidity).
-- **Image Processing:** Detection and analysis of features such as bubbles in liquids and changes in volume.
-- **Timelapse Video Creation:** Combining captured images into videos with graphical overlays.
-- **Data Analysis:** Plotting metrics like temperature, humidity, and bubble count over time.
+**Status, December 29, 2026:** the sensors, Wi-Fi, camera and phone page all work on the bench. The laser hasn't been checked against a ruler or mounted on a jar lid, and this version hasn't watched a real starter yet.
 
----
+## How it works
 
-## Repository Structure
-The repository is organized as follows:
+1. The ESP32 reads the sensors once a minute. For distance it takes nine readings and keeps the middle one.
+2. It sends the numbers to the Raspberry Pi over home Wi-Fi.
+3. The Pi saves them to `readings.csv`, runs the camera and serves the phone page.
 
+The two boards don't need a cable between them. Each one just needs its own USB power.
+
+## What's in here
+
+| File or folder | What it does |
+|---|---|
+| `WIRING.md` | Step-by-step wiring for both sensors |
+| `esp32/starter_sensor/` | The program that runs on the ESP32 |
+| `esp32/tests/` | Small programs for testing one sensor at a time over USB |
+| `pi/` | The Pi's camera app and phone page |
+| `scripts/` | Measure starter height, count bubbles and make a video with graphs |
+| `images/`, `processed_images/` | Example photos from December 25, 2024, before and after processing |
+| `data_log.csv`, `combined_starter_data.csv` | The data that goes with those photos |
+| `first-version/` | The Arduino Uno sketch and capture script from 2024 |
+
+## Parts
+
+| Part | Exactly which one |
+|---|---|
+| Sensor board | NodeMCU ESP-32S V1.1, 38 pins |
+| Distance sensor | VL53L0X laser, Adafruit product 3317, on a STEMMA QT / Qwiic cable |
+| Temperature and humidity | DHT11, from an Elegoo Uno R3 Super Starter Kit |
+| Camera computer | Raspberry Pi Zero 2 W with a 64 GB card |
+| Camera | Raspberry Pi Camera Module 2 (IMX219), in a clear case that holds the camera on its lid |
+| Wiring | Breadboard and jumper wires |
+
+An HC-SR04 ultrasonic sensor (the one with two round "cans") was tried before the laser arrived. Its beam is wide and a jar is narrow, so the laser replaced it. The current program doesn't use it.
+
+## Wiring
+
+The [wiring guide](WIRING.md) goes one step at a time. The short version:
+
+| Sensor | ESP32 |
+|---|---|
+| Laser power (red) | 3V3 |
+| Laser ground (black) | GND |
+| Laser SDA (blue) | P21 |
+| Laser SCL (yellow) | P22 |
+| DHT11 power | 3V3 |
+| DHT11 ground | GND |
+| DHT11 data | P4 |
+
+## Set up the Pi
+
+You need Raspberry Pi OS Bookworm with `rpicam-still` and `ffmpeg`. The app itself only uses Python's standard library. The service file expects a user named `pi` and the app in `/home/pi/starter`.
+
+```bash
+mkdir -p /home/pi/starter
+cp pi/app.py pi/page.html /home/pi/starter/
+sudo cp pi/starter-camera.service /etc/systemd/system/
+sudo systemctl enable --now starter-camera
 ```
-timelapse-project/
-├── scripts/                  # Python scripts for image processing and timelapse creation
-│   ├── bubbles_and_height.py       # Script for measuring starter height and counting bubbles
-│   ├── timelapse_animation.py      # Script to create timelapse videos with overlays
-│   ├── timelapse_capture_images_and_data.py  # Script to capture images and log data
-├── images/                   # Directory containing raw example images
-├── processed_images/         # Directory containing processed example images
-├── data_log.csv              # Example temperature and humidity data
-├── combined_starter_data.csv # Example combined output data
-├── README.md                 # Project documentation (this file)
-├── .gitignore                # File to exclude unnecessary items from the repository
+
+Then open `http://raspberrypi.local:8080` on a phone that's on the same Wi-Fi.
+
+**The page has no password.** Anyone on your Wi-Fi can see the photos and use the camera, so don't open it up to the internet.
+
+The Pi has no clock battery. After a restart it shows new readings right away, but it doesn't save them until it has the right time.
+
+## Set up the ESP32
+
+1. In `esp32/starter_sensor/`, copy `secrets.example.h` to `secrets.h` and type in your Wi-Fi name and password. It has to be a 2.4 GHz network. Git ignores `secrets.h`, so it stays on your computer.
+2. In the Arduino IDE, install the ESP32 boards and the "DHT sensor library" from Adafruit.
+3. Choose "ESP32 Dev Module" and upload `starter_sensor.ino`.
+4. If your Pi isn't named `raspberrypi`, change `PI_NAME` near the top first.
+
+The Serial Monitor at 115200 should say "Sent to the Pi".
+
+## Measure the photos
+
+These scripts are from the first version and run on the example photos. They haven't been connected to the new laser readings or the new photo folders yet.
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cd scripts
+python3 bubbles_and_height.py
+python3 timelapse_animation.py
 ```
 
----
+`bubbles_and_height.py` asks you to click along the top of the starter and draw a box around the jar. It measures height in pixels from the bottom of the photo, so it can't give a true percent rise. Both scripts write over the example results.
 
-## Installation
-### Prerequisites
-1. **Hardware:**
-   - Raspberry Pi (Zero 2 W or similar)
-   - Arduino Uno
-   - DHT11 Temperature and Humidity Sensor
-   - Camera module (compatible with Raspberry Pi)
-   - Jumper wires, breadboard, and a 10kΩ resistor (optional)
-
-2. **Software:**
-   - Python 3.7+
-   - Git
-   - Required Python libraries (see `requirements.txt`)
-
-### Setup
-1. **Clone the Repository:**
-   ```bash
-   git clone https://github.com/gitpkj/timelapse-project.git
-   cd timelapse-project
-   ```
-
-2. **Set Up the Virtual Environment:**
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-3. **Configure Hardware:**
-
-#### Arduino Setup: Capturing Temperature and Humidity (DHT11)
-This project uses an Arduino Uno and a DHT11 sensor to capture temperature and humidity data. Follow these steps to wire and program the Arduino:
-
-1. **Wiring Diagram:**
-   | DHT11 Pin | Arduino Pin | Description         |
-   |-----------|-------------|---------------------|
-   | VCC       | 5V          | Power to the sensor |
-   | GND       | GND         | Ground connection   |
-   | DATA      | Pin 2       | Data output         |
-
-   - Connect the **VCC** pin of the DHT11 to the Arduino's **5V** pin.
-   - Connect the **GND** pin of the DHT11 to the Arduino's **GND** pin.
-   - Connect the **DATA** pin of the DHT11 to **Digital Pin 2** on the Arduino.
-   - Add a pull-up resistor (10kΩ) between the DATA and VCC pins for stable readings (optional).
-
-2. **Arduino Code:**
-   Upload this code to the Arduino to send temperature and humidity data via serial:
-
-   ```cpp
-   #include "DHT.h"
-
-   #define DHTPIN 2     // Pin where the DHT11 data pin is connected
-   #define DHTTYPE DHT11   // DHT11 sensor type
-
-   DHT dht(DHTPIN, DHTTYPE);
-
-   void setup() {
-     Serial.begin(9600);
-     dht.begin();
-     Serial.println("DHT11 sensor setup complete.");
-   }
-
-   void loop() {
-     float temperature = dht.readTemperature(); // Read temperature in Celsius
-     float humidity = dht.readHumidity();      // Read humidity
-
-     if (isnan(temperature) || isnan(humidity)) {
-       Serial.println("Failed to read from DHT sensor!");
-       return;
-     }
-
-     Serial.print(temperature);
-     Serial.print(",");
-     Serial.println(humidity);
-
-     delay(2000); // Wait 2 seconds between readings
-   }
-   ```
-
-3. **Test the Setup:**
-   - Open the **Serial Monitor** in the Arduino IDE (Tools > Serial Monitor) and set the baud rate to **9600**.
-   - You should see temperature and humidity readings in the format: `temperature,humidity`.
-
----
-
-## Usage
-### Example Data
-This repository includes example data for testing the scripts:
-- **`images/`:** Contains a subset of raw images for testing.
-- **`processed_images/`:** Contains processed images generated by the script.
-- **`data_log.csv`:** Contains sample temperature and humidity data.
-- **`combined_starter_data.csv`:** Combined data generated from the example images and logs.
-
-Use these files to test the scripts without setting up your own environment.
-
-### Running the Scripts
-1. **Capture Images and Data:**  
-   Run `timelapse_capture_images_and_data.py` to capture images and log data:
-   ```bash
-   python3 scripts/timelapse_capture_images_and_data.py
-   ```
-
-2. **Analyze Starter Height and Bubbles:**  
-   Run `bubbles_and_height.py` to measure starter height and count bubbles:
-   ```bash
-   python3 scripts/bubbles_and_height.py
-   ```
-
-3. **Create a Timelapse Video:**  
-   Run `timelapse_animation.py` to create a timelapse video with graphical overlays:
-   ```bash
-   python3 scripts/timelapse_animation.py
-   ```
-
----
-
-## Contributing
-If you'd like to contribute:
-1. Fork this repository.
-2. Create a new branch (`git checkout -b feature/your-feature`).
-3. Commit your changes (`git commit -m 'Add your feature'`).
-4. Push to the branch (`git push origin feature/your-feature`).
-5. Open a pull request.
-
----
-
-## Known Issues
-1. **Large Files:** Ensure `.tar.gz` and virtual environment files (`venv/`) are excluded from Git using `.gitignore`.
-2. **Performance:** Processing large numbers of images may require sufficient memory and CPU resources.
-
----
-
-## Acknowledgments
-- Inspired by Raspberry Pi and Arduino projects for time-lapse photography and data visualization.
-
+In the example, the starter's top edge went from 500 to 698 pixels over about eight hours, and the bubble count went from 3 to 107.
