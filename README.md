@@ -22,6 +22,7 @@ The two boards don't need a cable between them. Each one just needs its own USB 
 | `esp32/starter_sensor/` | The program that runs on the ESP32 |
 | `esp32/tests/` | Small programs for testing one sensor at a time over USB |
 | `pi/` | The Pi's camera app and phone page |
+| `pi/sender.py` | Optional: sends photos and readings to your own web endpoint, so you can look from outside home |
 | `scripts/` | Measure starter height, count bubbles and make a video with graphs |
 | `images/`, `processed_images/` | Example photos from December 25, 2024, before and after processing |
 | `data_log.csv`, `combined_starter_data.csv` | The data that goes with those photos |
