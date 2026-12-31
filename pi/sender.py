@@ -87,7 +87,7 @@ def send_once(sent):
     small = ROOT / "send.jpg.tmp"
     for t, photo in new_photos(max(sent["photo"], oldest)):
         subprocess.run([a.format(**{"in": photo, "out": small}) for a in SHRINK], check=True, timeout=60)
-        post(small.read_bytes(), {"Content-Type": "image/jpeg", "X-Photo-At": iso(t)})
+        post(small.read_bytes(), {"Content-Type": "image/jpeg", "X-Photo-At": iso(t), "X-Session": photo.parent.name})
         small.unlink(missing_ok=True)
         sent["photo"] = t
         save(sent)
