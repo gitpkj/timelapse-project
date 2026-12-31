@@ -1,10 +1,14 @@
 // Reads the laser (VL53L0X) and the DHT11, and sends them to the Raspberry Pi
 // over Wi-Fi once a minute. Wi-Fi name and password go in secrets.h.
+// After it is loaded once by USB, new versions can be loaded over Wi-Fi (port: starter-sensor).
 // Laser: SDA P21, SCL P22. DHT11: P4.
+// Needs two libraries: "VL53L0X" by Pololu and "DHT sensor library" by Adafruit.
 #include <algorithm>
+#include <ArduinoOTA.h>
 #include <DHT.h>
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
+#include <VL53L0X.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include "secrets.h"
@@ -15,60 +19,22 @@ const int READINGS = 9;
 DHT dht(4, DHT11);
 IPAddress pi;
 
-const uint8_t ADDR = 0x29;
+VL53L0X laser;
 bool laserReady = false;
-uint8_t stopVariable = 0;  // chip's own value, needed to start each reading
 
-bool writeReg(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(ADDR);
-  Wire.write(reg);
-  Wire.write(value);
-  return Wire.endTransmission() == 0;
-}
-
-bool readRegs(uint8_t reg, uint8_t *out, uint8_t count) {
-  Wire.beginTransmission(ADDR);
-  Wire.write(reg);
-  if (Wire.endTransmission() != 0) return false;
-  if (Wire.requestFrom(ADDR, count) != count) return false;
-  for (uint8_t i = 0; i < count; i++) out[i] = Wire.read();
-  return true;
-}
-
-bool findSensor() {
-  uint8_t id = 0, v = 0;
-  if (!readRegs(0xC0, &id, 1)) {
-    Serial.println("No answer from the laser sensor. Check the four wires.");
-    return false;
-  }
-  Serial.printf("Sensor answered, ID 0x%02X (%s)\n", id, id == 0xEE ? "VL53L0X, correct" : "not the expected 0xEE");
-  if (id != 0xEE) return false;
-  if (!readRegs(0x89, &v, 1) || !writeReg(0x89, v | 0x01)) return false;  // 2.8 V signal mode
-  writeReg(0x88, 0x00);
-  writeReg(0x80, 0x01); writeReg(0xFF, 0x01); writeReg(0x00, 0x00);
-  bool ok = readRegs(0x91, &stopVariable, 1);
-  writeReg(0x00, 0x01); writeReg(0xFF, 0x00); writeReg(0x80, 0x00);
-  // Raise the "done" flag when a new reading is ready; without this it never sets.
-  return ok && writeReg(0x0A, 0x04) && writeReg(0x0B, 0x01);
-}
-
-// One laser reading in mm, or -1.
+// One laser reading in mm, or -1. The library does the sensor's full setup and calibration.
 int readLaser() {
-  if (!laserReady && !(laserReady = findSensor())) return -1;
-  writeReg(0x80, 0x01); writeReg(0xFF, 0x01); writeReg(0x00, 0x00);
-  writeReg(0x91, stopVariable);
-  writeReg(0x00, 0x01); writeReg(0xFF, 0x00); writeReg(0x80, 0x00);
-  if (!writeReg(0x00, 0x01)) { laserReady = false; return -1; }
-  uint8_t done = 0;
-  unsigned long start = millis();
-  while ((done & 0x07) == 0) {
-    if (!readRegs(0x13, &done, 1) || millis() - start > 500) { laserReady = false; return -1; }
-    delay(5);
+  if (!laserReady) {
+    laser.setTimeout(500);
+    laserReady = laser.init() && laser.setMeasurementTimingBudget(200000);  // slower is steadier
+    if (!laserReady) {
+      Serial.println("No answer from the laser sensor. Check the four wires.");
+      return -1;
+    }
   }
-  uint8_t r[12];
-  if (!readRegs(0x14, r, 12)) { laserReady = false; return -1; }
-  writeReg(0x0B, 0x01);
-  return ((r[0] & 0x78) >> 3) == 11 ? (r[10] << 8) | r[11] : -1;
+  int mm = laser.readRangeSingleMillimeters();
+  if (laser.timeoutOccurred()) { laserReady = false; return -1; }
+  return ((laser.readReg(0x14) & 0x78) >> 3) == 11 ? mm : -1;  // 11 is a good reading
 }
 
 // The middle of 9 readings, which ignores strays. -1 if most of them failed.
@@ -95,7 +61,9 @@ bool connectWifi() {
     return false;
   }
   Serial.println("Wi-Fi connected");
-  MDNS.begin("starter-sensor");
+  ArduinoOTA.setHostname("starter-sensor");  // also gives the board its name on the network
+  ArduinoOTA.setPassword(UPDATE_PASSWORD);
+  ArduinoOTA.begin();
   pi = IPAddress();
   return true;
 }
@@ -135,6 +103,10 @@ void loop() {
       if (!sent) pi = IPAddress();  // look it up again, its address may have changed
     }
   }
-  unsigned long every = sent ? EVERY_MS : 10000, used = millis() - start;
-  if (used < every) delay(every - used);
+  unsigned long every = sent ? EVERY_MS : 10000;
+  // Wait for the next reading, ready to take a new program over Wi-Fi.
+  while (millis() - start < every) {
+    ArduinoOTA.handle();
+    delay(20);
+  }
 }

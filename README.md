@@ -4,7 +4,9 @@ Watches a jar of sourdough starter rise. A laser on the lid measures how far awa
 
 The first version, from December 2024, used an Arduino Uno and a camera. The current one started in December 2026 and swaps the Uno for an ESP32, which adds the laser and sends its readings over Wi-Fi. It still uses the Raspberry Pi and camera.
 
-**Status, December 29, 2026:** the sensors, Wi-Fi, camera and phone page all work on the bench. The laser hasn't been checked against a ruler or mounted on a jar lid, and this version hasn't watched a real starter yet.
+**Status, December 31, 2026:** the laser is mounted on the jar's lid and the first real starter is being watched. The laser reads close to a ruler now, but it hasn't been checked through a full rise yet.
+
+**Laser tip:** peel the tiny yellow film off the sensor first. With it on, ours read about 30 mm too far.
 
 ## How it works
 
@@ -74,8 +76,8 @@ The Pi has no clock battery. After a restart it shows new readings right away, b
 
 ## Set up the ESP32
 
-1. In `esp32/starter_sensor/`, copy `secrets.example.h` to `secrets.h` and type in your Wi-Fi name and password. It has to be a 2.4 GHz network. Git ignores `secrets.h`, so it stays on your computer.
-2. In the Arduino IDE, install the ESP32 boards and the "DHT sensor library" from Adafruit.
+1. In `esp32/starter_sensor/`, copy `secrets.example.h` to `secrets.h` and type in your Wi-Fi name and password. Make up an update password too. It has to be a 2.4 GHz network. Git ignores `secrets.h`, so it stays on your computer.
+2. In the Arduino IDE, install the ESP32 boards, the "DHT sensor library" from Adafruit and the "VL53L0X" library from Pololu.
 3. Choose "ESP32 Dev Module" and upload `starter_sensor.ino`.
 4. If your Pi isn't named `raspberrypi`, change `PI_NAME` near the top first.
 

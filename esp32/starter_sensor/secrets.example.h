@@ -2,3 +2,4 @@
 // secrets.h stays on this computer and is never saved to GitHub.
 #define WIFI_NAME ""
 #define WIFI_PASSWORD ""
+#define UPDATE_PASSWORD "make up a password for updates over Wi-Fi"
