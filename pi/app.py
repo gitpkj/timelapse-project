@@ -13,7 +13,8 @@ STATE = ROOT / "state.json"
 READINGS = ROOT / "readings.csv"
 CLOCK_SET = Path(os.environ.get("STARTER_CLOCK", "/run/systemd/timesync/synchronized"))
 PORT = int(os.environ.get("STARTER_PORT", "8080"))
-CAPTURE = os.environ.get("STARTER_CAPTURE", "rpicam-still -n -t 2000 --width 1640 --height 1232 -q 88 -o")
+# Fixed color, set by eye 2026-12-30 for the white LEDs with the box lid on. Auto turns the photos purple.
+CAPTURE = os.environ.get("STARTER_CAPTURE", "rpicam-still -n -t 2000 --width 1640 --height 1232 -q 88 --awbgains 1.38,1.58 -o")
 MIN_FREE = 2 * 10**9
 RUN_NAME = re.compile(r"^(sample|single|\d{8}-\d{6})$")
 PHOTO_NAME = re.compile(r"^[\w.-]+\.jpg$")
