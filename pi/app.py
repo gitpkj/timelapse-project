@@ -3,7 +3,7 @@
 Runs on the Raspberry Pi (home Wi-Fi only, port 8080). Python standard library only.
 The camera is used only while a run is on, or when "Take one photo" is pressed.
 """
-import json, os, re, shutil, subprocess, threading, time
+import json, os, re, shutil, subprocess, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -13,8 +13,14 @@ STATE = ROOT / "state.json"
 READINGS = ROOT / "readings.csv"
 CLOCK_SET = Path(os.environ.get("STARTER_CLOCK", "/run/systemd/timesync/synchronized"))
 PORT = int(os.environ.get("STARTER_PORT", "8080"))
-# Fixed color, set by eye 2026-12-30 for the white LEDs with the box lid on. Auto turns the photos purple.
-CAPTURE = os.environ.get("STARTER_CAPTURE", "rpicam-still -n -t 2000 --width 1640 --height 1232 -q 88 --awbgains 1.38,1.58 -o")
+CAPTURE = os.environ.get("STARTER_CAPTURE")  # only set for tests: replaces the whole camera command
+PHOTO = "rpicam-still -n -t 2000 --width 1640 --height 1232 -q 88 --framerate 3 --ev 0.4"
+PROBE = "rpicam-still -n -t 1000 --width 320 --height 240"
+CAMERA_TUNING = Path("/usr/share/libcamera/ipa/rpi/vc4/imx219.json")
+# Color, set by eye 2026-12-30 with the box lid on. Auto turns the photos purple.
+LEDS_ONLY = "1.73,1.21"
+ROOM_LIGHT_TOO = "1.38,1.58"
+DIM_LUX = 130  # the four LEDs alone read about 72
 MIN_FREE = 2 * 10**9
 RUN_NAME = re.compile(r"^(sample|single|\d{8}-\d{6})$")
 PHOTO_NAME = re.compile(r"^[\w.-]+\.jpg$")
@@ -39,6 +45,38 @@ def photos(run):
     return sorted(p.name for p in (RUNS / run).glob("*.jpg"))
 
 
+def slow_shutter():
+    """A copy of the camera's own settings that lets the shutter stay open up to 0.3 seconds.
+    Nothing in the box moves, so a slow shutter is brighter without blur or grain."""
+    ours = ROOT / "camera-tuning.json"
+    if not ours.exists():
+        tuning = json.loads(CAMERA_TUNING.read_text())
+        for part in tuning["algorithms"]:
+            agc = part.get("rpi.agc")
+            for channel in (agc.get("channels") or [agc]) if agc else []:
+                channel["exposure_modes"]["normal"] = {"shutter": [100, 30000, 120000, 300000, 300000], "gain": [1.0, 1.0, 1.0, 2.0, 6.0]}
+        ours.write_text(json.dumps(tuning))
+    return ["--tuning-file", str(ours)]
+
+
+def command():
+    """Looks at how bright the box is, then picks the color to match."""
+    if CAPTURE:
+        return CAPTURE.split()
+    color, extra = ROOM_LIGHT_TOO, []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            info = Path(tmp) / "info.json"
+            subprocess.run(PROBE.split() + ["--metadata", str(info), "-o", tmp + "/probe.jpg"], capture_output=True, timeout=20, check=True)
+            lux = json.loads(info.read_text())["Lux"]
+        color = LEDS_ONLY if lux < DIM_LUX else ROOM_LIGHT_TOO
+        extra = slow_shutter()
+        print(f"light: {lux:.0f} lux, color {color}", flush=True)
+    except Exception as e:
+        print("light check:", repr(e), flush=True)
+    return PHOTO.split() + extra + ["--awbgains", color, "-o"]
+
+
 def take(run):
     folder = RUNS / run
     folder.mkdir(parents=True, exist_ok=True)
@@ -46,7 +84,7 @@ def take(run):
         raise RuntimeError("The memory card is almost full")
     part = folder / "next.part"
     with camera:
-        done = subprocess.run(CAPTURE.split() + [str(part)], capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command() + [str(part)], capture_output=True, text=True, timeout=60)
     if done.returncode or not part.exists() or part.stat().st_size < 1000:
         part.unlink(missing_ok=True)
         raise RuntimeError("The camera didn't take a photo. Check the ribbon cable")
