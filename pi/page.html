@@ -70,7 +70,7 @@ function draw(){
   $("film").textContent=making?"Making the video…":playing?"Back to photos":r&&r.video&&!s.on?"Play time-lapse":s.videoFailed==run?"Video failed. Try again":"Make time-lapse video";
   $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;
 }
-const risen=mm=>mm>0?`Risen ${mm} mm`:mm<0?`Down ${-mm} mm`:"Not risen yet";
+const risen=mm=>mm<0?`Down ${-mm} mm`:`Risen ${mm} mm`;
 const rest=q=>[q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ")||"No temperature";
 async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw()}}catch(e){if(past.key==key)past.key=""}}
 async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=await r.json();draw()}catch(e){$("state").className="bad";$("state").textContent="Can't reach the Pi. Is it on, and are you on your home Wi-Fi?"}}
