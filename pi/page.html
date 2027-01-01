@@ -19,6 +19,7 @@ h1{font-size:22px;margin:0 0 2px}
 #when{display:flex;justify-content:space-between;gap:12px;margin:10px 0 0;font-variant-numeric:tabular-nums}
 #when span:last-child{color:var(--soft);white-space:nowrap}
 #sensor{margin:4px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-variant-numeric:tabular-nums}
+#sensor b{display:block;font-size:22px}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--go)}
 .row{display:flex;gap:10px;margin-top:12px}
 button,select{font:inherit;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;width:100%}
@@ -43,7 +44,7 @@ label select{appearance:none;background:var(--card) url("data:image/svg+xml,%3Cs
 <div class="row"><button id="go" class="main"></button><button id="snap">Take one photo</button></div>
 </main>
 <script>
-const $=id=>document.getElementById(id);let s=null,run=null,at=null,playing=false,busy=false,shown="";
+const $=id=>document.getElementById(id);let s=null,run=null,at=null,playing=false,busy=false,shown="",past={key:"",list:[]};
 const stamp=n=>{const m=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(n);return m?new Date(m[1],m[2]-1,m[3],m[4],m[5],m[6]):null};
 const nice=d=>d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 const label=r=>r.name=="sample"?"Sample: 2024 starter":r.name=="single"?"Single photos":nice(stamp(r.name));
@@ -59,12 +60,19 @@ function draw(){
   $("scrub").hidden=n<2;$("scrub").max=Math.max(0,n-1);$("scrub").value=i;
   if(r&&!playing){const src=`/photo/${r.name}/${r.photos[i]}`;if(shown!=src){shown=src;const im=new Image();im.alt="Photo of the starter";im.src=src;$("frame").replaceChildren(im)}
     const d=stamp(r.photos[i]);$("when").children[0].textContent=d?nice(d):r.name=="sample"?"December 2024":"";$("when").children[1].textContent=`${i+1} of ${n}`}
-  const q=s.reading;$("sensor").hidden=!q;
-  if(q)$("sensor").textContent=q.age>600?`Sensors: nothing for ${q.age<7200?Math.round(q.age/60)+" minutes":Math.round(q.age/3600)+" hours"}`:[q.distance_mm===null?"No laser reading":`${q.distance_mm} mm to the starter`,q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ");
+  const key=run+"|"+n,loaded=past.key==key&&past.list,q=loaded&&loaded[i],quiet=s.reading&&s.reading.age>600&&s.reading.age;
+  if(run&&past.key!=key)readings(run,key);
+  $("sensor").hidden=playing||!r||!stamp(r.photos[i]);
+  if(!$("sensor").hidden){const rise=q&&q.rise_mm!==null?Object.assign(document.createElement("b"),{textContent:risen(q.rise_mm)}):"";
+    $("sensor").replaceChildren(rise,q?rest(q):loaded?"No readings for this photo":"Loading…");
+    if(at===null&&s.on&&s.run==run&&quiet)$("sensor").replaceChildren(`Sensors: nothing for ${quiet<7200?Math.round(quiet/60)+" minutes":Math.round(quiet/3600)+" hours"}`)}
   const making=s.making==run&&run;$("film").hidden=n<2||run=="single";$("film").disabled=!!s.making;
   $("film").textContent=making?"Making the video…":playing?"Back to photos":r&&r.video&&!s.on?"Play time-lapse":s.videoFailed==run?"Video failed. Try again":"Make time-lapse video";
   $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;
 }
+const risen=mm=>mm>0?`Risen ${mm} mm`:mm<0?`Down ${-mm} mm`:"Not risen yet";
+const rest=q=>[q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ")||"No temperature";
+async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw()}}catch(e){if(past.key==key)past.key=""}}
 async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=await r.json();draw()}catch(e){$("state").className="bad";$("state").textContent="Can't reach the Pi. Is it on, and are you on your home Wi-Fi?"}}
 async function post(path,body){busy=true;if(s)draw();let bad=null;try{const r=await fetch(path,{method:"POST",headers:{"X-Starter":"1"},body:JSON.stringify(body||{})});const j=await r.json();if(r.ok)s=j;else bad=j.error}catch(e){bad="Can't reach the Pi"}busy=false;if(s)draw();if(bad){$("state").className="bad";$("state").textContent=bad}return !bad}
 $("scrub").oninput=e=>{playing=false;const n=cur().photos.length,v=+e.target.value;at=v==n-1?null:v;draw()};

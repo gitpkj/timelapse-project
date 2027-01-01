@@ -3,7 +3,9 @@
 Runs on the Raspberry Pi (home Wi-Fi only, port 8080). Python standard library only.
 The camera is used only while a run is on, or when "Take one photo" is pressed.
 """
-import json, os, re, shutil, subprocess, tempfile, threading, time
+import bisect, csv, json, os, re, shutil, subprocess, tempfile, threading, time
+from datetime import datetime, timedelta
+from statistics import median
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,6 +23,8 @@ CAMERA_TUNING = Path("/usr/share/libcamera/ipa/rpi/vc4/imx219.json")
 LEDS_ONLY = "1.73,1.21"
 ROOM_LIGHT_TOO = "1.38,1.58"
 DIM_LUX = 130  # the four LEDs alone read about 72
+LASER_GOOD_FROM = "2026-12-31 14:03:00"  # distances before this were wrong (film on the sensor)
+NEAR, AROUND, START_READINGS = timedelta(minutes=3), timedelta(minutes=5), 10
 MIN_FREE = 2 * 10**9
 RUN_NAME = re.compile(r"^(sample|single|\d{8}-\d{6})$")
 PHOTO_NAME = re.compile(r"^[\w.-]+\.jpg$")
@@ -190,6 +194,52 @@ def add_reading(body):
                     ",".join("" if v is None else str(v) for v in r.values()) + "\n")
 
 
+def photo_readings(run):
+    """The saved reading closest to each photo, in photo order, or None if there's none within 3 minutes.
+    rise_mm is how much closer the starter is to the laser than at the start of the run. The laser
+    wobbles by 1 mm, so each end is the middle of several readings."""
+    taken = []
+    for name in photos(run):
+        try:
+            taken.append(datetime.strptime(name[:15], "%Y%m%d-%H%M%S"))
+        except ValueError:
+            taken.append(None)
+    known = [t for t in taken if t]
+    if not known:
+        return taken
+    # The log grows forever and the Pi is slow, so skip other days' lines before reading their numbers.
+    first, last = str(min(known) - NEAR), str(max(known) + NEAR)
+    rows = []
+    try:
+        with READINGS.open(newline="") as f:
+            for row in csv.reader(f):
+                if not row or not first <= row[0] <= last:
+                    continue
+                try:
+                    mm, temp, humidity = (float(v) if v else None for v in row[1:])
+                    at = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    continue  # a line cut short by a power cut
+                rows.append((at, {"distance_mm": mm if row[0] >= LASER_GOOD_FROM else None, "temperature_f": temp, "humidity": humidity}))
+    except OSError:
+        pass
+    rows.sort(key=lambda x: x[0])
+    times = [x[0] for x in rows]
+    far = [(t, r["distance_mm"]) for t, r in rows if t >= known[0] and r["distance_mm"] is not None] if run != "single" else []
+    far_times = [t for t, _ in far]
+    start = median(mm for _, mm in far[:START_READINGS]) if len(far) >= START_READINGS else None
+    out = []
+    for t in taken:
+        i = bisect.bisect(times, t) if t else 0
+        near = min(rows[max(0, i - 1):i + 1], key=lambda x: abs(x[0] - t), default=None) if t else None
+        if not near or abs(near[0] - t) > NEAR:
+            out.append(None)
+            continue
+        around = [mm for _, mm in far[bisect.bisect_left(far_times, t - AROUND):bisect.bisect_right(far_times, t + AROUND)]]
+        out.append(dict(near[1], rise_mm=int((start - median(around) + 0.5) // 1) if start is not None and around else None))
+    return out
+
+
 def status():
     runs = sorted((d.name for d in RUNS.iterdir() if d.is_dir() and RUN_NAME.match(d.name) and photos(d.name)),
                   key=lambda n: (n != "sample", n != "single", n), reverse=True)
@@ -262,6 +312,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         if len(parts) == 3 and parts[0] == "photo" and RUN_NAME.match(parts[1]) and PHOTO_NAME.match(parts[2]):
             return self.send_file(RUNS / parts[1] / parts[2], "image/jpeg")
+        if len(parts) == 2 and parts[0] == "readings" and RUN_NAME.match(parts[1]):
+            return self.send(200, photo_readings(parts[1]))
         if len(parts) == 2 and parts[0] == "video" and RUN_NAME.match(parts[1]):
             return self.send_file(RUNS / parts[1] / "timelapse.mp4", "video/mp4")
         self.send(404, {"error": "Not found"})
