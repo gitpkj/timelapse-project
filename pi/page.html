@@ -72,7 +72,7 @@ function draw(){
 }
 const risen=mm=>mm<0?`Down ${-mm} mm`:`Risen ${mm} mm`;
 const rest=q=>[q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ")||"No temperature";
-async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw()}}catch(e){if(past.key==key)past.key=""}}
+async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw();const z=list[list.length-1];if(s.on&&s.run==name&&!(z&&z.rise_mm!==null))setTimeout(()=>{if(past.key==key)past.key=""},15000)}}catch(e){if(past.key==key)past.key=""}}
 async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=await r.json();draw()}catch(e){$("state").className="bad";$("state").textContent="Can't reach the Pi. Is it on, and are you on your home Wi-Fi?"}}
 async function post(path,body){busy=true;if(s)draw();let bad=null;try{const r=await fetch(path,{method:"POST",headers:{"X-Starter":"1"},body:JSON.stringify(body||{})});const j=await r.json();if(r.ok)s=j;else bad=j.error}catch(e){bad="Can't reach the Pi"}busy=false;if(s)draw();if(bad){$("state").className="bad";$("state").textContent=bad}return !bad}
 $("scrub").oninput=e=>{playing=false;const n=cur().photos.length,v=+e.target.value;at=v==n-1?null:v;draw()};

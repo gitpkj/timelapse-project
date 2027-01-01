@@ -5,7 +5,6 @@ The camera is used only while a run is on, or when "Take one photo" is pressed.
 """
 import bisect, csv, json, os, re, shutil, subprocess, tempfile, threading, time
 from datetime import datetime, timedelta
-from statistics import median
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,7 +23,7 @@ LEDS_ONLY = "1.73,1.21"
 ROOM_LIGHT_TOO = "1.38,1.58"
 DIM_LUX = 130  # the four LEDs alone read about 72
 LASER_GOOD_FROM = "2026-12-31 14:03:00"  # distances before this were wrong (film on the sensor)
-NEAR, AROUND, START_READINGS = timedelta(minutes=3), timedelta(minutes=5), 10
+NEAR = timedelta(minutes=3)
 MIN_FREE = 2 * 10**9
 RUN_NAME = re.compile(r"^(sample|single|\d{8}-\d{6})$")
 PHOTO_NAME = re.compile(r"^[\w.-]+\.jpg$")
@@ -194,17 +193,18 @@ def add_reading(body):
                     ",".join("" if v is None else str(v) for v in r.values()) + "\n")
 
 
-def level(distances):
-    """The average distance, leaving out far-off ones: lifting the lid reads hundreds of mm."""
-    usual = median(distances)
-    kept = [mm for mm in distances if abs(mm - usual) <= 15]
-    return sum(kept) / len(kept) if kept else usual
+def photo_rises(run):
+    """{photo name: mm risen since the run's first photo}, measured from the photos by level.py."""
+    try:
+        with (RUNS / run / "rise.csv").open(newline="") as f:
+            return {r["photo"]: float(r["mm"]) for r in csv.DictReader(f) if r["mm"]}
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
 
 
 def photo_readings(run):
     """The saved reading closest to each photo, in photo order, or None if there's none within 3 minutes.
-    rise_mm is how much closer the starter is to the laser than at the run's first photo, which is
-    always 0. The laser wobbles by 1 mm, so each end is the average of the readings within 5 minutes."""
+    rise_mm comes from the photos, not the laser, which missed most of the 2027-01-01 rise."""
     taken = []
     for name in photos(run):
         try:
@@ -232,19 +232,18 @@ def photo_readings(run):
         pass
     rows.sort(key=lambda x: x[0])
     times = [x[0] for x in rows]
-    far = [(t, r["distance_mm"]) for t, r in rows if t >= known[0] and r["distance_mm"] is not None] if run != "single" else []
-    far_times = [t for t, _ in far]
-    begin = max(known[0], far_times[0] if far else known[0])  # later than the photo if the laser was
-    start = level([mm for t, mm in far if t <= begin + AROUND]) if len(far) >= START_READINGS else None
+    rises = photo_rises(run)
     out = []
-    for t in taken:
+    for name, t in zip(photos(run), taken):
         i = bisect.bisect(times, t) if t else 0
         near = min(rows[max(0, i - 1):i + 1], key=lambda x: abs(x[0] - t), default=None) if t else None
-        if not near or abs(near[0] - t) > NEAR:
+        close = near and abs(near[0] - t) <= NEAR
+        rise = rises.get(name)
+        if not close and rise is None:
             out.append(None)
             continue
-        around = [mm for _, mm in far[bisect.bisect_left(far_times, t - AROUND):bisect.bisect_right(far_times, t + AROUND)]]
-        out.append(dict(near[1], rise_mm=int((start - level(around) + 0.5) // 1) if start is not None and around else None))
+        reading = near[1] if close else {"distance_mm": None, "temperature_f": None, "humidity": None}
+        out.append(dict(reading, rise_mm=None if rise is None else int((rise + 0.5) // 1)))
     return out
 
 

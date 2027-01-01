@@ -4,7 +4,7 @@ Watches a jar of sourdough starter rise. A laser on the lid measures how far awa
 
 The first version, from December 2024, used an Arduino Uno and a camera. The current one started in December 2026 and swaps the Uno for an ESP32, which adds the laser and sends its readings over Wi-Fi. It still uses the Raspberry Pi and camera.
 
-**Status, December 31, 2026:** the laser is mounted on the jar's lid and the first real starter is being watched. The laser reads close to a ruler now, but it hasn't been checked through a full rise yet.
+**Status, January 1, 2027:** the rise now comes from the photos (`pi/level.py`). The laser followed the first full rise, then missed most of the second one, and why isn't known yet. Its readings are still saved.
 
 **Laser tip:** peel the tiny yellow film off the sensor first. With it on, ours read about 30 mm too far.
 

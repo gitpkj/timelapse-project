@@ -2,9 +2,10 @@
 
 Runs beside app.py as its own service. It only sends outward, so nothing on the internet can reach
 the Pi. If the Wi-Fi drops it tries again and catches up. Only photos from a timed run are sent,
-never "Take one photo" shots. The key in the file `key` stays on this Pi. Standard library only.
+never "Take one photo" shots. It also has level.py measure the rise in each new photo, in a process
+of its own so the image tools don't stay in memory. The key in the file `key` stays on this Pi.
 """
-import json, os, re, subprocess, time, urllib.error, urllib.request
+import csv, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -76,6 +77,32 @@ def new_photos(since):
     return sorted(found)
 
 
+def measure():
+    """Measures the two newest runs' photos that aren't in rise.csv yet. Never stops the sending."""
+    for run in sorted(d for d in (ROOT / "runs").iterdir() if RUN.match(d.name))[-2:]:
+        names = list(run.glob("*.jpg"))
+        rise = run / "rise.csv"
+        if names and not (rise.exists() and rise.stat().st_mtime >= max(p.stat().st_mtime for p in names)):
+            try:
+                subprocess.run(["nice", sys.executable, str(Path(__file__).with_name("level.py")), str(run)], check=True, timeout=900)
+            except Exception as e:
+                print("measure:", type(e).__name__, flush=True)
+
+
+def new_rises(since):
+    """Rises newer than `since`, plus the two before them, which a newer photo can still change."""
+    found = []
+    for run in (ROOT / "runs").iterdir():
+        if not RUN.match(run.name) or not (run / "rise.csv").exists():
+            continue
+        with (run / "rise.csv").open(newline="") as f:
+            rows = [(time.mktime(time.strptime(r["photo"][:15], "%Y%m%d-%H%M%S")), r["mm"]) for r in csv.DictReader(f)]
+        first = next((i for i, (t, _) in enumerate(rows) if t > since), None)
+        if first is not None:
+            found += [(t, {"at": iso(t), "mm": float(mm) if mm else None}) for t, mm in rows[max(0, first - 2):]]
+    return sorted(found, key=lambda r: r[0])
+
+
 def send_once(sent):
     oldest = time.time() - MAX_AGE
     rows = new_readings(max(sent["reading"], oldest))
@@ -90,6 +117,13 @@ def send_once(sent):
         post(small.read_bytes(), {"Content-Type": "image/jpeg", "X-Photo-At": iso(t), "X-Session": photo.parent.name})
         small.unlink(missing_ok=True)
         sent["photo"] = t
+        save(sent)
+    measure()
+    rises = new_rises(max(sent.get("rise", 0), oldest))
+    for i in range(0, len(rises), 400):
+        part = rises[i:i + 400]
+        post(json.dumps({"rises": [r for _, r in part]}).encode(), {"Content-Type": "application/json"})
+        sent["rise"] = part[-1][0]
         save(sent)
 
 

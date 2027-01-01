@@ -1,0 +1,74 @@
+"""Measures how far the starter has risen from the run's own photos: python3 level.py runs/<run>
+
+Writes rise.csv in the run's folder: photo,top,mm. `top` is the row of the photo where the starter
+starts, `mm` the rise since the run's first photo, and both are blank if the top can't be found.
+Only photos not in the file yet are measured. `mm` uses the middle of up to five neighboring tops,
+because now and then one photo catches the haze just above the starter, so the last two can still
+change when newer photos come in.
+
+It looks at the left side of the jar, where the starter is browner than smears on the glass. The
+camera and the jar's place on the rack must stay as they are; if either moves, check COLUMNS, ROWS
+and PX_PER_MM against a photo again.
+"""
+import csv, os, sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+SIZE = (1640, 1232)
+COLUMNS = range(668, 740, 8)  # the jar's left edge has been at 645 and 662
+ROWS = (560, 872)  # from "MASON" on the glass down to the jar's dark base
+PX_PER_MM = 6.7  # the jar's size gives 6.1 to 6.6, the laser's good run on 2026-12-31 6.9
+STEP = 14  # rows compared above and below
+CLEAR = 6  # how much browner the starter has to be
+SPREAD = 20  # rows the strips may differ; the top slopes about 15 from the edge inwards
+
+
+def top(path):
+    """The row where the starter starts, or None."""
+    img = cv2.imread(str(path))
+    if img is None or img.shape[1::-1] != SIZE:
+        return None
+    lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32)
+    found = []
+    for x in COLUMNS:
+        brown = lab[ROWS[0]:ROWS[1], x:x + 8, 1:].sum(axis=2).mean(axis=1)
+        sums = np.concatenate([[0], np.cumsum(brown)])
+        y = np.arange(STEP, len(brown) - STEP)
+        change = (sums[y + STEP] - 2 * sums[y] + sums[y - STEP]) / STEP
+        best = int(np.argmax(change))
+        if change[best] >= CLEAR:
+            found.append(ROWS[0] + int(y[best]))
+    if len(found) < 6:
+        return None
+    middle = float(np.median(found))
+    return middle if np.median(np.abs(np.array(found) - middle)) <= SPREAD / 2 else None
+
+
+def measure(folder):
+    out = folder / "rise.csv"
+    tops = {}
+    if out.exists():
+        with out.open(newline="") as f:
+            tops = {r["photo"]: float(r["top"]) if r["top"] else None for r in csv.DictReader(f)}
+    names = sorted(p.name for p in folder.glob("*.jpg"))
+    for name in names:
+        if name not in tops:
+            tops[name] = top(folder / name)
+    # The start is the first photo. Without it there's nothing to count from.
+    start = tops[names[0]] if names else None
+    part = out.with_suffix(".part")
+    with part.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["photo", "top", "mm"])
+        for i, name in enumerate(names):
+            t = tops[name]
+            near = [tops[n] for n in names[max(0, i - 2):i + 3] if tops[n] is not None]
+            mm = "" if t is None or start is None else round((start - np.median(near)) / PX_PER_MM, 1) if i else 0.0
+            w.writerow([name, "" if t is None else t, mm])
+    os.replace(part, out)
+
+
+if __name__ == "__main__":
+    measure(Path(sys.argv[1]))
