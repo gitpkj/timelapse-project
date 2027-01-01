@@ -194,10 +194,17 @@ def add_reading(body):
                     ",".join("" if v is None else str(v) for v in r.values()) + "\n")
 
 
+def level(distances):
+    """The average distance, leaving out far-off ones: lifting the lid reads hundreds of mm."""
+    usual = median(distances)
+    kept = [mm for mm in distances if abs(mm - usual) <= 15]
+    return sum(kept) / len(kept) if kept else usual
+
+
 def photo_readings(run):
     """The saved reading closest to each photo, in photo order, or None if there's none within 3 minutes.
-    rise_mm is how much closer the starter is to the laser than at the start of the run. The laser
-    wobbles by 1 mm, so each end is the middle of several readings."""
+    rise_mm is how much closer the starter is to the laser than at the run's first photo, which is
+    always 0. The laser wobbles by 1 mm, so each end is the average of the readings within 5 minutes."""
     taken = []
     for name in photos(run):
         try:
@@ -227,7 +234,8 @@ def photo_readings(run):
     times = [x[0] for x in rows]
     far = [(t, r["distance_mm"]) for t, r in rows if t >= known[0] and r["distance_mm"] is not None] if run != "single" else []
     far_times = [t for t, _ in far]
-    start = median(mm for _, mm in far[:START_READINGS]) if len(far) >= START_READINGS else None
+    begin = max(known[0], far_times[0] if far else known[0])  # later than the photo if the laser was
+    start = level([mm for t, mm in far if t <= begin + AROUND]) if len(far) >= START_READINGS else None
     out = []
     for t in taken:
         i = bisect.bisect(times, t) if t else 0
@@ -236,7 +244,7 @@ def photo_readings(run):
             out.append(None)
             continue
         around = [mm for _, mm in far[bisect.bisect_left(far_times, t - AROUND):bisect.bisect_right(far_times, t + AROUND)]]
-        out.append(dict(near[1], rise_mm=int((start - median(around) + 0.5) // 1) if start is not None and around else None))
+        out.append(dict(near[1], rise_mm=int((start - level(around) + 0.5) // 1) if start is not None and around else None))
     return out
 
 
