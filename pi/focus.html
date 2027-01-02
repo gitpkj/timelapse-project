@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus the camera</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f1e7;--ink:#2d241c;--soft:#6d6054;--line:#d9cfbf;--card:#fffaf0;--go:#8a4b1f;--goink:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#1d1814;--ink:#f3eadc;--soft:#b9ab9a;--line:#43392f;--card:#29221c;--go:#e0a066;--goink:#24170c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:22px;margin:0 0 2px}
+#live{aspect-ratio:4/3;margin:10px 0 0;background:#000;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+#live canvas{width:100%;height:100%;display:block}
+#live p{color:#ddd;margin:0;padding:20px;text-align:center}
+#score{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:14px 0 8px;font-variant-numeric:tabular-nums}
+#score b{font-size:44px;line-height:1}
+#score span{color:var(--soft)}
+#bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--go)}
+#say{min-height:1.4em;margin:10px 0 0;font-weight:600}
+ol{margin:16px 0 0;padding-left:22px}
+li{margin-top:6px}
+.row{display:flex;gap:10px;margin-top:18px}
+button{font:inherit;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;width:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Focus the camera</h1>
+<div id="live"><p role="status">Starting the camera…</p><canvas width="640" height="480" hidden></canvas></div>
+<div id="score"><b>–</b><span></span></div>
+<div id="bar"><i></i></div>
+<p id="say"></p>
+<ol>
+<li>Stand something with small print on it where the front of the jar goes.</li>
+<li>Turn the ring around the lens a little, then take your hand away and let the number settle.</li>
+<li>If it goes up, keep going that way. Once it drops, turn back to the best number.</li>
+</ol>
+<div class="row"><button id="again">Start over</button><button id="done">Done</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),canvas=document.querySelector("canvas"),pen=canvas.getContext("2d",{willReadFrequently:true}),note=document.querySelector("#live p");
+let recent=[],best=0,stopped=false;
+// How strong the fine detail is next to the brightness, so a lighter or darker picture scores the same.
+function sharpness(){
+  const w=canvas.width,h=canvas.height,d=pen.getImageData(0,0,w,h).data,g=new Float32Array(w*h);let light=0,sum=0,n=0;
+  for(let i=0;i<g.length;i++){g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;light+=g[i]}
+  light/=g.length;
+  for(let y=2;y<h-2;y+=2)for(let x=2;x<w-2;x+=2){const i=y*w+x,a=g[i+2]-g[i-2],b=g[i+2*w]-g[i-2*w];sum+=a*a+b*b;n++}
+  return 1000*Math.sqrt(sum/n)/Math.max(light,10);
+}
+function say(text){note.textContent=text;note.hidden=false;canvas.hidden=true;$("score").children[0].textContent="–";$("say").textContent=""}
+function show(now){
+  recent.push(now);if(recent.length>5)recent.shift();
+  const score=[...recent].sort((a,b)=>a-b)[recent.length>>1];
+  // Only a settled number can be the best: a hand going past has sharp edges too.
+  const steady=recent.length==5&&Math.max(...recent)-Math.min(...recent)<.06*score;
+  if(steady&&score>best)best=score;
+  $("score").children[0].textContent=Math.round(score);$("score").children[1].textContent=best?`Best so far ${Math.round(best)}`:"";
+  $("bar").firstChild.style.width=(best?Math.min(100,100*score/best):0)+"%";
+  $("say").textContent=!steady?"Settling…":score>=.97*best?"This is the sharpest so far":"It was sharper before. Turn back a little";
+}
+async function start(){
+  const r=await fetch("/focus",{method:"POST",headers:{"X-Starter":"1"},body:"{}"}),j=await r.json();
+  if(!r.ok){stopped=true;say(j.error)}
+}
+async function look(){
+  if(stopped)return;
+  try{
+    if(document.hidden){recent=[]}
+    else{
+      const r=await fetch("/focus.jpg");
+      if(r.ok){const im=await createImageBitmap(await r.blob());pen.drawImage(im,0,0,canvas.width,canvas.height);note.hidden=true;canvas.hidden=false;show(sharpness())}
+      else{const j=await r.json();recent=[];if(j.error)say(j.error);else say("Starting the camera…");if(!j.on)await start()}
+    }
+  }catch(e){recent=[];say("Can't reach the Pi. Is it on, and are you on your home Wi-Fi?")}
+  setTimeout(look,stopped?0:note.hidden?250:1000);
+}
+$("again").onclick=()=>{best=0;recent=[]};$("done").onclick=()=>location.href="/";
+look();
+</script>
+</body>
+</html>

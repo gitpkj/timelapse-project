@@ -68,12 +68,14 @@ You need Raspberry Pi OS Bookworm with `rpicam-still` and `ffmpeg`. The app itse
 
 ```bash
 mkdir -p /home/pi/starter
-cp pi/app.py pi/page.html /home/pi/starter/
+cp pi/app.py pi/page.html pi/focus.html /home/pi/starter/
 sudo cp pi/starter-camera.service /etc/systemd/system/
 sudo systemctl enable --now starter-camera
 ```
 
 Then open `http://raspberrypi.local:8080` on a phone that's on the same Wi-Fi.
+
+**Focus:** the Camera Module 2 is focused by turning a ring on the lens, and ours came focused too far away for a jar. Between runs, press "Focus the camera" for a live close-up with a sharpness number, and turn the ring a little at a time until the number is highest.
 
 **The page has no password.** Anyone on your Wi-Fi can see the photos and use the camera, so don't open it up to the internet.
 

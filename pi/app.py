@@ -1,7 +1,7 @@
 """Starter camera: takes a photo every few minutes and shows them on a phone page.
 
 Runs on the Raspberry Pi (home Wi-Fi only, port 8080). Python standard library only.
-The camera is used only while a run is on, or when "Take one photo" is pressed.
+The camera is used only while a run is on, when "Take one photo" is pressed, or on the focus page.
 """
 import bisect, csv, json, os, re, shutil, subprocess, tempfile, threading, time
 from datetime import datetime, timedelta
@@ -17,6 +17,9 @@ PORT = int(os.environ.get("STARTER_PORT", "8080"))
 CAPTURE = os.environ.get("STARTER_CAPTURE")  # only set for tests: replaces the whole camera command
 PHOTO = "rpicam-still -n -t 2000 --width 1640 --height 1232 -q 88 --framerate 3 --ev 0.4"
 PROBE = "rpicam-still -n -t 1000 --width 320 --height 240"
+# A live close-up of where the jar stands, for focusing. Same camera mode as the photos, not enlarged.
+LIVE = os.environ.get("STARTER_LIVE") or ("rpicam-vid -n -t 600000 --codec mjpeg -q 90 --mode 1640:1232 --roi 0.3,0.45,0.4,0.4 "
+                                          "--width 640 --height 480 --framerate 5 --ev 0.4 --flush -o -")
 CAMERA_TUNING = Path("/usr/share/libcamera/ipa/rpi/vc4/imx219.json")
 # Color, set by eye 2026-12-30 with the box lid on. Auto turns the photos purple.
 LEDS_ONLY = "1.73,1.21"
@@ -33,6 +36,7 @@ camera = threading.Lock()
 wake = threading.Event()
 state = {"on": False, "run": None, "minutes": 5, "error": None}
 video = {"run": None, "status": "idle"}
+focus = {"on": False, "frame": None, "asked": 0.0, "error": None}
 latest = None  # newest sensor reading from the ESP32
 
 
@@ -80,12 +84,50 @@ def command():
     return PHOTO.split() + extra + ["--awbgains", color, "-o"]
 
 
+def live():
+    """Keeps the newest picture from the camera in focus["frame"] until nobody has asked for one for
+    8 seconds, or a photo needs the camera."""
+    try:
+        with camera:
+            extra = [] if CAPTURE else slow_shutter() + ["--awbgains", LEDS_ONLY]
+            film = subprocess.Popen(LIVE.split() + extra, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+            def watch():
+                while film.poll() is None:
+                    if not focus["on"] or time.monotonic() - focus["asked"] > 8:
+                        film.terminate()
+                        return
+                    time.sleep(0.2)
+            threading.Thread(target=watch, daemon=True).start()
+            data = b""
+            while chunk := film.stdout.read1(65536):
+                data += chunk
+                while (end := data.find(b"\xff\xd9")) >= 0:
+                    start = data.find(b"\xff\xd8")
+                    if 0 <= start < end:
+                        focus["frame"] = data[start:end + 2]
+                    data = data[end + 2:]
+            try:
+                film.wait(5)
+            except subprocess.TimeoutExpired:
+                film.kill()
+                film.wait()
+            if focus["frame"] is None and focus["on"]:
+                focus["error"] = "The camera didn't start. Check the ribbon cable"
+    except Exception as e:
+        focus["error"] = "The camera didn't answer"
+        print("focus:", repr(e), flush=True)
+    finally:
+        focus.update(on=False, frame=None)
+
+
 def take(run):
     folder = RUNS / run
     folder.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(ROOT).free < MIN_FREE:
         raise RuntimeError("The memory card is almost full")
     part = folder / "next.part"
+    focus["on"] = False  # a photo always comes first
     with camera:
         done = subprocess.run(command() + [str(part)], capture_output=True, text=True, timeout=60)
     if done.returncode or not part.exists() or part.stat().st_size < 1000:
@@ -335,6 +377,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/":
             return self.send(200, (Path(__file__).parent / "page.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/focus":
+            return self.send(200, (Path(__file__).parent / "focus.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/focus.jpg":
+            focus["asked"] = time.monotonic()
+            if focus["frame"] is None:
+                return self.send(503, {"error": focus["error"], "on": focus["on"]})
+            return self.send(200, focus["frame"], "image/jpeg")
         if path == "/status":
             return self.send(200, status())
         parts = path.strip("/").split("/")
@@ -396,6 +445,14 @@ class Handler(BaseHTTPRequestHandler):
                 state.update(on=False, error=None)
                 save()
                 wake.set()
+        elif self.path == "/focus":
+            with lock:
+                if state["on"]:
+                    return self.send(409, {"error": "A batch is recording. Stop it first: moving the camera would spoil its rise."})
+                if not focus["on"]:
+                    focus.update(on=True, frame=None, error=None, asked=time.monotonic())
+                    threading.Thread(target=live, daemon=True).start()
+            return self.send(200, {"ok": True})
         elif self.path == "/snap":
             try:
                 take("single")

@@ -59,6 +59,7 @@ label select{appearance:none;background:var(--card) url("data:image/svg+xml,%3Cs
 <label>Showing<select id="runs"></select></label>
 <label id="oftenBox">Take a photo every<select id="often"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></label>
 <div class="row"><button id="go"></button><button id="snap">Take one photo</button></div>
+<div class="row"><button id="focus">Focus the camera</button></div>
 </main>
 <script>
 const $=id=>document.getElementById(id);let s=null,run=null,want=null,editing=null,at=null,playing=false,busy=false,shown="",past={key:"",list:[]};
@@ -89,7 +90,7 @@ function draw(){
   $("justfed").hidden=editing!==null;$("justfed").disabled=$("ok").disabled=$("fix").disabled=busy;$("form").hidden=editing===null;
   const making=s.making==run&&run;$("film").hidden=n<2||run=="single";$("film").disabled=!!s.making;
   $("film").textContent=making?"Making the video…":playing?"Back to photos":r&&r.video&&!s.on?"Play time-lapse":s.videoFailed==run?"Video failed. Try again":"Make time-lapse video";
-  $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;
+  $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;$("focus").hidden=s.on;
 }
 const grams=f=>f?[["starter_g","starter"],["water_g","water"],["flour_g","flour"]].filter(([k])=>f[k]!==null).map(([k,w])=>`${f[k]}\u00a0g\u00a0${w}`):[];
 const fedWords=f=>{const g=grams(f);return g.length?`Fed ${f.about?"about ":""}${g.join(", ")}`:"No feeding amounts"};
@@ -110,6 +111,7 @@ $("form").onsubmit=async e=>{e.preventDefault();if(busy)return;const body={about
   for(const k of["starter_g","water_g","flour_g"]){const i=e.target.elements[k],t=i.value.trim().replace(",",".");if(t&&!/^\d{1,4}(\.\d+)?$/.test(t)){i.focus();i.select();$("form").children[1].textContent="Use a number of grams, like 15 or 15.4.";return}body[k]=t?+t:null}
   const name=editing;playing=false;if(await post(name?"/amounts":"/fed",name?{...body,run:name}:body)){editing=null;if(!name){want=s.run;setTimeout(load,8000)}draw()}};
 $("snap").onclick=async()=>{$("snap").textContent="Taking it…";if(await post("/snap")){run="single";at=null;playing=false;draw()}$("snap").textContent="Take one photo"};
+$("focus").onclick=()=>location.href="/focus";
 $("film").onclick=()=>{const r=cur();if(playing){playing=false;shown="";draw()}else if(r.video&&!s.on){playing=true;shown="";const v=document.createElement("video");v.controls=v.autoplay=v.muted=v.playsInline=true;v.src=`/video/${run}?${r.photos.length}`;$("frame").replaceChildren(v);draw()}else post("/video",{run})};
 load();setInterval(()=>{if(!document.hidden&&!busy)load()},5000);
 </script>
