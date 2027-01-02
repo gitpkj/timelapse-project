@@ -27,6 +27,15 @@ button.main{background:var(--go);color:var(--goink);border-color:var(--go);font-
 button:disabled{opacity:.55}
 label{display:block;margin-top:18px;color:var(--soft);font-size:15px}
 label select{appearance:none;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23988' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 16px center;padding-right:40px;margin-top:4px;color:var(--ink);font-size:17px}
+#fed{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 0}
+#fed button{width:auto;flex:none;min-height:44px}
+#form{margin-top:12px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+#form h2{font-size:19px;margin:0 0 4px}
+#form p{margin:0;color:var(--soft)}
+#grams{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#grams input{font:inherit;width:100%;min-height:48px;margin-top:4px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+#form .tick{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px;color:var(--ink);font-size:17px}
+#form .tick input{width:22px;height:22px;margin:0;accent-color:var(--go)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -38,13 +47,21 @@ label select{appearance:none;background:var(--card) url("data:image/svg+xml,%3Cs
 <div id="when"><span></span><span></span></div>
 <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Move through the photos">
 <p id="sensor" hidden></p>
+<div id="fed" hidden><span></span><button id="fix"></button></div>
+<div class="row"><button id="justfed" class="main">Just fed</button></div>
+<form id="form" hidden>
+<h2></h2><p></p>
+<div id="grams"><label>Starter, g<input name="starter_g" inputmode="decimal" autocomplete="off"></label><label>Water, g<input name="water_g" inputmode="decimal" autocomplete="off"></label><label>Flour, g<input name="flour_g" inputmode="decimal" autocomplete="off"></label></div>
+<label class="tick"><input type="checkbox" name="about">These are estimates</label>
+<div class="row"><button type="button" id="cancel">Cancel</button><button id="ok" class="main"></button></div>
+</form>
 <div class="row"><button id="film"></button></div>
 <label>Showing<select id="runs"></select></label>
 <label id="oftenBox">Take a photo every<select id="often"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></label>
-<div class="row"><button id="go" class="main"></button><button id="snap">Take one photo</button></div>
+<div class="row"><button id="go"></button><button id="snap">Take one photo</button></div>
 </main>
 <script>
-const $=id=>document.getElementById(id);let s=null,run=null,at=null,playing=false,busy=false,shown="",past={key:"",list:[]};
+const $=id=>document.getElementById(id);let s=null,run=null,want=null,editing=null,at=null,playing=false,busy=false,shown="",past={key:"",list:[]};
 const stamp=n=>{const m=/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(n);return m?new Date(m[1],m[2]-1,m[3],m[4],m[5],m[6]):null};
 const nice=d=>d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 const label=r=>r.name=="sample"?"Sample: 2024 starter":r.name=="single"?"Single photos":nice(stamp(r.photos[0])||stamp(r.name));
@@ -52,6 +69,7 @@ const cur=()=>s&&s.runs.find(r=>r.name==run);
 function draw(){
   const err=s.error;$("state").className=err?"bad":"";
   $("state").textContent=err?err:s.on?`On: a photo every ${s.minutes} minute${s.minutes==1?"":"s"}`:"Off: the camera isn't taking photos";
+  if(want&&s.runs.some(r=>r.name==want)){run=want;want=null;at=null}
   if(!cur())run=(s.runs[0]||{}).name||null;
   const opts=s.runs.map(r=>r.name+"|"+r.photos.length).join();
   if($("runs").dataset.k!=opts){$("runs").dataset.k=opts;$("runs").replaceChildren(...s.runs.map(r=>new Option(`${label(r)} (${r.photos.length})`,r.name)))}
@@ -66,10 +84,19 @@ function draw(){
   if(!$("sensor").hidden){const rise=q&&q.rise_mm!==null?Object.assign(document.createElement("b"),{textContent:risen(q.rise_mm)}):"";
     $("sensor").replaceChildren(rise,q?rest(q):loaded?"No readings for this photo":"Loading…");
     if(at===null&&s.on&&s.run==run&&quiet)$("sensor").replaceChildren(`Sensors: nothing for ${quiet<7200?Math.round(quiet/60)+" minutes":Math.round(quiet/3600)+" hours"}`)}
+  const real=r&&/^\d{8}-/.test(r.name);$("fed").hidden=!real||editing!==null;
+  if(real){$("fed").children[0].textContent=fedWords(r.fed);$("fix").textContent=grams(r.fed).length?"Change":"Add amounts"}
+  $("justfed").hidden=editing!==null;$("justfed").disabled=$("ok").disabled=$("fix").disabled=busy;$("form").hidden=editing===null;
   const making=s.making==run&&run;$("film").hidden=n<2||run=="single";$("film").disabled=!!s.making;
   $("film").textContent=making?"Making the video…":playing?"Back to photos":r&&r.video&&!s.on?"Play time-lapse":s.videoFailed==run?"Video failed. Try again":"Make time-lapse video";
   $("go").textContent=s.on?"Stop":"Start";$("oftenBox").hidden=s.on;$("go").disabled=$("snap").disabled=busy;
 }
+const grams=f=>f?[["starter_g","starter"],["water_g","water"],["flour_g","flour"]].filter(([k])=>f[k]!==null).map(([k,w])=>`${f[k]}\u00a0g\u00a0${w}`):[];
+const fedWords=f=>{const g=grams(f);return g.length?`Fed ${f.about?"about ":""}${g.join(", ")}`:"No feeding amounts"};
+// editing is "" for a new feeding, or the name of the batch whose amounts are being changed
+function openForm(name){editing=name;const f=name&&cur().fed||{},F=$("form");for(const k of["starter_g","water_g","flour_g"])F.elements[k].value=f[k]??"";F.elements.about.checked=!!f.about;
+  F.children[0].textContent=name?"Change the amounts":"New batch";F.children[1].textContent=name?label(cur()):"Put the jar back in the box first. This takes the first photo, and the rise counts from it.";
+  $("ok").textContent=name?"Save":"Start batch";draw();F.scrollIntoView({block:"nearest"})}
 const risen=mm=>mm<0?`Down ${-mm} mm`:`Risen ${mm} mm`;
 const rest=q=>[q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ")||"No temperature";
 async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw();const z=list[list.length-1];if(s.on&&s.run==name&&!(z&&z.rise_mm!==null))setTimeout(()=>{if(past.key==key)past.key=""},15000)}}catch(e){if(past.key==key)past.key=""}}
@@ -77,7 +104,11 @@ async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=awai
 async function post(path,body){busy=true;if(s)draw();let bad=null;try{const r=await fetch(path,{method:"POST",headers:{"X-Starter":"1"},body:JSON.stringify(body||{})});const j=await r.json();if(r.ok)s=j;else bad=j.error}catch(e){bad="Can't reach the Pi"}busy=false;if(s)draw();if(bad){$("state").className="bad";$("state").textContent=bad}return !bad}
 $("scrub").oninput=e=>{playing=false;const n=cur().photos.length,v=+e.target.value;at=v==n-1?null:v;draw()};
 $("runs").onchange=e=>{run=e.target.value;at=null;playing=false;shown="";draw()};
-$("go").onclick=async()=>{const on=s.on;playing=false;if(await post(on?"/stop":"/start",{minutes:+$("often").value})&&!on)setTimeout(()=>{run=s.run;at=null;load()},6000)};
+$("go").onclick=async()=>{const on=s.on;playing=false;if(await post(on?"/stop":"/start",{minutes:+$("often").value})&&!on){want=s.run;setTimeout(load,6000)}};
+$("justfed").onclick=()=>openForm("");$("fix").onclick=()=>openForm(run);$("cancel").onclick=()=>{editing=null;draw()};
+$("form").onsubmit=async e=>{e.preventDefault();if(busy)return;const body={about:e.target.elements.about.checked};
+  for(const k of["starter_g","water_g","flour_g"]){const i=e.target.elements[k],t=i.value.trim().replace(",",".");if(t&&!/^\d{1,4}(\.\d+)?$/.test(t)){i.focus();i.select();$("form").children[1].textContent="Use a number of grams, like 15 or 15.4.";return}body[k]=t?+t:null}
+  const name=editing;playing=false;if(await post(name?"/amounts":"/fed",name?{...body,run:name}:body)){editing=null;if(!name){want=s.run;setTimeout(load,8000)}draw()}};
 $("snap").onclick=async()=>{$("snap").textContent="Taking it…";if(await post("/snap")){run="single";at=null;playing=false;draw()}$("snap").textContent="Take one photo"};
 $("film").onclick=()=>{const r=cur();if(playing){playing=false;shown="";draw()}else if(r.video&&!s.on){playing=true;shown="";const v=document.createElement("video");v.controls=v.autoplay=v.muted=v.playsInline=true;v.src=`/video/${run}?${r.photos.length}`;$("frame").replaceChildren(v);draw()}else post("/video",{run})};
 load();setInterval(()=>{if(!document.hidden&&!busy)load()},5000);

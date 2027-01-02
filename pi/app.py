@@ -193,6 +193,25 @@ def add_reading(body):
                     ",".join("" if v is None else str(v) for v in r.values()) + "\n")
 
 
+def amounts(body):
+    """The feeding from the page's form: grams, or None for a box left empty."""
+    return dict({k: number(body.get(k), 0, 2000) for k in ("starter_g", "water_g", "flour_g")}, about=body.get("about") is True)
+
+
+def save_fed(run, fed):
+    (RUNS / run).mkdir(parents=True, exist_ok=True)
+    tmp = RUNS / run / "fed.part"
+    tmp.write_text(json.dumps(fed))
+    os.replace(tmp, RUNS / run / "fed.json")  # sender.py passes it on to the online page
+
+
+def read_fed(run):
+    try:
+        return json.loads((RUNS / run / "fed.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def photo_rises(run):
     """{photo name: mm risen since the run's first photo}, measured from the photos by level.py."""
     try:
@@ -253,7 +272,7 @@ def status():
     with lock:
         s = dict(state)
     s["reading"] = dict(latest, age=round(time.monotonic() - latest["at"])) if latest else None
-    s["runs"] = [{"name": r, "photos": photos(r), "video": video_ready(r)} for r in runs]
+    s["runs"] = [{"name": r, "photos": photos(r), "video": video_ready(r), "fed": read_fed(r)} for r in runs]
     s["making"] = video["run"] if video["status"] == "working" else None
     s["videoFailed"] = video["run"] if video["status"] == "failed" else None
     return s
@@ -350,6 +369,26 @@ class Handler(BaseHTTPRequestHandler):
                     state.update(on=True, run=time.strftime("%Y%m%d-%H%M%S"), minutes=minutes, error=None)
                     save()
                     wake.set()
+        elif self.path == "/fed":
+            # A feeding ends the batch that's on and starts the next one, with its first photo right away.
+            try:
+                fed = amounts(body)
+            except ValueError:
+                return self.send(400, {"error": "Check the amounts"})
+            with lock:
+                run = time.strftime("%Y%m%d-%H%M%S")
+                save_fed(run, fed)
+                state.update(on=True, run=run, error=None)
+                save()
+                wake.set()
+        elif self.path == "/amounts":
+            run = body.get("run")
+            if not isinstance(run, str) or not re.fullmatch(r"\d{8}-\d{6}", run) or not photos(run):
+                return self.send(400, {"error": "Pick a batch"})
+            try:
+                save_fed(run, amounts(body))
+            except ValueError:
+                return self.send(400, {"error": "Check the amounts"})
         elif self.path == "/stop":
             with lock:
                 state.update(on=False, error=None)

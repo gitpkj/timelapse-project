@@ -103,6 +103,21 @@ def new_rises(since):
     return sorted(found, key=lambda r: r[0])
 
 
+def send_fed(sent):
+    """The amounts typed in at a feeding, again whenever they're changed."""
+    for run in sorted(d for d in (ROOT / "runs").iterdir() if RUN.match(d.name))[-2:]:
+        fed = run / "fed.json"
+        # The batch exists online once its first photo is there.
+        first = min((p.stem for p in run.glob("*.jpg")), default=None)
+        if not fed.exists() or not first or time.mktime(time.strptime(first, "%Y%m%d-%H%M%S")) > sent["photo"]:
+            continue
+        changed, done = fed.stat().st_mtime, sent.setdefault("fed", {})
+        if done.get(run.name) != changed:
+            post(json.dumps({"fed": dict(json.loads(fed.read_text()), session=run.name)}).encode(), {"Content-Type": "application/json"})
+            sent["fed"] = {**done, run.name: changed}
+            save(sent)
+
+
 def send_once(sent):
     oldest = time.time() - MAX_AGE
     rows = new_readings(max(sent["reading"], oldest))
@@ -118,6 +133,7 @@ def send_once(sent):
         small.unlink(missing_ok=True)
         sent["photo"] = t
         save(sent)
+    send_fed(sent)
     measure()
     rises = new_rises(max(sent.get("rise", 0), oldest))
     for i in range(0, len(rises), 400):

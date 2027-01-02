@@ -4,7 +4,8 @@ Writes rise.csv in the run's folder: photo,top,mm. `top` is the row of the photo
 starts, `mm` the rise since the run's first photo, and both are blank if the top can't be found.
 Only photos not in the file yet are measured. `mm` uses the middle of up to five neighboring tops,
 because now and then one photo catches the haze just above the starter, so the last two can still
-change when newer photos come in.
+change when newer photos come in. A top that leaps from the one before is left out too: that's the
+jar out of the box or being fed, not the starter.
 
 It looks at the left side of the jar, where the starter is browner than smears on the glass. The
 camera and the jar's place on the rack must stay as they are; if either moves, check COLUMNS, ROWS
@@ -22,6 +23,7 @@ ROWS = (560, 872)  # from "MASON" on the glass down to the jar's dark base
 PX_PER_MM = 6.7  # the jar's size gives 6.1 to 6.6, the laser's good run on 2026-12-31 6.9
 STEP = 14  # rows compared above and below
 CLEAR = 6  # how much browner the starter has to be
+LEAP = 5  # mm between photos; a fast rise is 3 in 15 minutes
 SPREAD = 20  # rows the strips may differ; the top slopes about 15 from the edge inwards
 
 
@@ -58,14 +60,19 @@ def measure(folder):
             tops[name] = top(folder / name)
     # The start is the first photo. Without it there's nothing to count from.
     start = tops[names[0]] if names else None
+    good, last = {}, None
+    for name in names:
+        t = tops[name]
+        if t is not None and (last is None or abs(t - last) <= LEAP * PX_PER_MM):
+            good[name] = last = t
     part = out.with_suffix(".part")
     with part.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["photo", "top", "mm"])
         for i, name in enumerate(names):
             t = tops[name]
-            near = [tops[n] for n in names[max(0, i - 2):i + 3] if tops[n] is not None]
-            mm = "" if t is None or start is None else round((start - np.median(near)) / PX_PER_MM, 1) if i else 0.0
+            near = [good[n] for n in names[max(0, i - 2):i + 3] if n in good]
+            mm = "" if name not in good or start is None else round((start - np.median(near)) / PX_PER_MM, 1) if i else 0.0
             w.writerow([name, "" if t is None else t, mm])
     os.replace(part, out)
 
