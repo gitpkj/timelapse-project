@@ -90,16 +90,15 @@ def measure():
 
 
 def new_rises(since):
-    """Rises newer than `since`, plus the two before them, which a newer photo can still change."""
+    """Every rise of a run with one newer than `since`: a newer photo can still move the start they count from."""
     found = []
     for run in (ROOT / "runs").iterdir():
         if not RUN.match(run.name) or not (run / "rise.csv").exists():
             continue
         with (run / "rise.csv").open(newline="") as f:
             rows = [(time.mktime(time.strptime(r["photo"][:15], "%Y%m%d-%H%M%S")), r["mm"]) for r in csv.DictReader(f)]
-        first = next((i for i, (t, _) in enumerate(rows) if t > since), None)
-        if first is not None:
-            found += [(t, {"at": iso(t), "mm": float(mm) if mm else None}) for t, mm in rows[max(0, first - 2):]]
+        if any(t > since for t, _ in rows):
+            found += [(t, {"at": iso(t), "mm": float(mm) if mm else None}) for t, mm in rows]
     return sorted(found, key=lambda r: r[0])
 
 
