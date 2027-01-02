@@ -1,150 +1,280 @@
 """Measures how far the starter has risen from the run's own photos: python3 level.py runs/<run>
 
-Writes rise.csv in the run's folder: photo,top,mm. `top` is the row of the photo where the starter
-starts and `mm` the rise, both blank if the top can't be found. Only photos not in the file yet are
-looked at. `mm` uses the middle of up to five neighboring tops, because now and then one photo is
-off, so the last two can still change when newer photos come in. A top that leaps from the one
-before is left out too: that's the jar out of the box or being fed, not the starter.
+Works with any see-through container and has no settings. The container has to be in the middle of
+the photo, and it and the camera have to stay put during a run.
 
-The rise counts from the lowest the starter settles to before it has come up SETTLED mm, because a
-stiff starter can slump first. Up to there it's 0. Waiting for a level top would be wrong: on the
-first two batches the top evened out over hours, while the starter was already growing.
+Writes rise.csv in the run's folder: photo,height,pct,mm. `height` is how deep the starter is in the
+photo, in pixels, `pct` the rise as a percent of its starting height (100 is doubled) and `mm` the
+rise in millimeters, only when the scale is known. Blank means it couldn't tell. Only photos not in
+the file yet are looked at.
 
-Containers are looked at in two ways. `whole_top` follows the surface from side to side and takes the
-average, so a mound that sinks while the edges come up isn't growth. It needs fairly clean sides.
-`strip_top` looks only at the glass jar's left side, where the starter is browner than the smears on
-the glass: those fooled `whole_top` on the 2027-01-01 batch.
+How it looks:
+1. The run's first good photo gives the container: the dark line where it touches what it stands on,
+   and how far the yellow of the starter goes to either side. That's kept in jar.json.
+2. The surface is the clearest unbroken line from side to side with starter all the way down below
+   it. Under a smear there's clear glass again, which is how it tells them apart. After that, each
+   photo is followed from the one before, no faster than starter can grow, so the line can't jump to
+   a smear.
+3. The height is the average over the whole width, so a mound that sinks while the edges come up
+   isn't growth.
+4. The rise counts from the lowest point before it has come up SETTLED, because a stiff starter can
+   slump first. Waiting for a level top would be wrong: it evens out over hours while it grows.
 
-The camera and the jar's place on the rack must stay as they are; if either moves, or the starter
-gets a new container, check JARS against a photo again.
+Millimeters come from the printed sticker (sticker.py) if one is in view, or from "px_per_mm" put in
+the run's jar.json by hand.
 """
-import csv, os, sys
+import csv, json, os, sys
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-SIZE = (1640, 1232)
-# Each container, from the first run it was used in: how to look, the columns and rows to search, and
-# how many pixels are 1 mm.
-JARS = [
-    # The glass jar, left side only (its edge has been at 645 and 662), from "MASON" on the glass down
-    # to its dark base. Its size gives 6.1 to 6.6 pixels, the laser's good run on 2026-12-31 6.9.
-    ("00000000-000000", "strip", range(668, 740, 8), (560, 872), 6.7),
-    # The square IKEA container, closer to the camera: about 767 pixels across where it's about 82 mm
-    # wide, less a little because it's turned. Could be off by about 10 percent.
-    ("20270101-224703", "whole", range(624, 1330, 12), (300, 880), 9.0),
-]
+WIDE = 1640  # photos are brought to this width first, so the sizes below always fit
 STEP = 14  # rows compared above and below
-CLEAR = 6  # how much browner the starter has to be
-LEAP = 5  # mm between photos; a fast rise is 3 in 15 minutes
-SPREAD = 20  # rows the strips may differ; the top slopes about 15 from the edge inwards
-SETTLED = 2  # mm up from the lowest point: from here on it's growing, and the start stays put
-STEEP = 12  # rows the surface may climb or drop from one column to the next
+COL = 12  # width of a column
+COLUMNS = np.arange(304, 1336, COL)
+MIDDLE = len(COLUMNS) // 2
+FAST = 2  # rows a minute the surface can move. Starter isn't faster, but a jump to a smear would be
+BAND = 22  # rows compared above and below once the surface is known
+STEEP = 12  # rows it can climb or drop from one column to the next
+CLEAR = 0.1  # how much yellower than what's above it, as a share of the starter's own yellow
+SOLID = 0.65  # how far from clear glass to starter everything below the surface has to be
+SETTLED = 0.1  # of the starting height: from here on it's growing, and the start stays put
+STICKER_MM = 20  # the black square's side
 
 
-def jar(run):
-    """How to look at a run's photos, by its name."""
-    return [j for j in JARS if j[0] <= run][-1][1:]
-
-
-def browns(path, columns, rows):
-    """How brown each column is, row by row, or None if the photo can't be used."""
+def load(path):
+    """The photo's lightness, its yellowness, and the photo itself, or None. Yellow alone, because an
+    orange mat shines through the bottom of the container."""
     img = cv2.imread(str(path))
-    if img is None or img.shape[1::-1] != SIZE:
+    if img is None:
         return None
+    if img.shape[1] != WIDE:
+        img = cv2.resize(img, (WIDE, round(img.shape[0] * WIDE / img.shape[1])), interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32)
-    return np.stack([lab[rows[0]:rows[1], x:x + columns.step, 1:].sum(axis=2).mean(axis=1) for x in columns])
+    return lab[..., 0], lab[..., 2] - 128, img
 
 
-def strip_top(brown):
-    """The row where the starter starts in a narrow strip, or None."""
-    found = []
-    for column in brown:
-        sums = np.concatenate([[0], np.cumsum(column)])
-        y = np.arange(STEP, len(column) - STEP)
-        change = (sums[y + STEP] - 2 * sums[y] + sums[y - STEP]) / STEP
-        best = int(np.argmax(change))
-        if change[best] >= CLEAR:
-            found.append(int(y[best]))
-    if len(found) < 6:
-        return None
-    middle = float(np.median(found))
-    return middle if np.median(np.abs(np.array(found) - middle)) <= SPREAD / 2 else None
+def tone(light, yellow, by):
+    """What sets the starter apart from clear glass: its yellow, or in a dark room its brightness."""
+    return yellow if by == "yellow" else light / 3
 
 
-def surface(brown):
-    """The starter's surface, one row per column, and how clear it is in each."""
-    sums = np.concatenate([np.zeros((len(brown), 1)), np.cumsum(brown, axis=1)], axis=1)
-    means = (sums[:, STEP:] - sums[:, :-STEP]) / STEP  # of the STEP rows from each row down
-    y = np.arange(STEP, brown.shape[1] - STEP)
-    # Under the surface it's starter all the way down; under a smear there's clear plastic again.
-    least = np.minimum.accumulate(means[:, ::-1], axis=1)[:, ::-1]
-    clear = np.clip(least[:, y] - means[:, y - STEP], -5, 25)
-    # The clearest unbroken line from side to side.
-    total, steps = -clear[0], []
-    for column in clear[1:]:
-        padded = np.pad(total, STEEP, constant_values=1e9)
-        climbs = np.stack([padded[k:k + len(total)] + 0.25 * abs(k - STEEP) for k in range(2 * STEEP + 1)])
+def strips(channel, columns):
+    return np.stack([channel[:, x:x + COL].mean(axis=1) for x in columns])
+
+
+def means(rows, n=STEP):
+    """For each row, the mean of the n rows from there down."""
+    sums = np.concatenate([np.zeros((len(rows), 1)), np.cumsum(rows, axis=1)], axis=1)
+    return (sums[:, n:] - sums[:, :-n]) / n
+
+
+def best_line(score, steep, slope):
+    """The unbroken line from side to side with the highest score: one row per column."""
+    total, steps = -score[0], []
+    for column in score[1:]:
+        padded = np.pad(total, steep, constant_values=1e9)
+        climbs = np.stack([padded[k:k + len(total)] + slope * abs(k - steep) for k in range(2 * steep + 1)])
         best = climbs.argmin(axis=0)
-        steps.append(best - STEEP)
+        steps.append(best - steep)
         total = climbs.min(axis=0) - column
     line = [int(total.argmin())]
     for step in reversed(steps):
         line.append(line[-1] + int(step[line[-1]]))
-    line = np.array(line[::-1])
-    return y[line], clear[np.arange(len(line)), line]
+    return np.array(line[::-1])
 
 
-def whole_top(brown):
-    """The average row of the whole surface, or None if too little of it is clear."""
-    line, clear = surface(brown)
-    return round(float(line.mean()), 1) if (clear >= CLEAR).mean() >= 0.7 else None
+def find_jar(light, yellow, least=10):
+    """{first, last, base}: the columns the container covers and the row its bottom is at in each, or
+    None if there's no container with starter in the photo."""
+    tall = light.shape[0]
+    # In the middle of the photo: the strongest step to dark with something yellow right above it.
+    middle = range(WIDE // 2 - 96, WIDE // 2 + 96, COL)
+    k, y = means(strips(light, middle)), np.arange(300, tall - 60)
+    dark = np.median(k[:, y - STEP] - k[:, y], axis=0)
+    above = np.median(means(strips(yellow, middle), 40)[:, y - 44], axis=0)
+    dark = np.where(above > 12, dark, 0)
+    if dark.max() < least:
+        return None
+    seed = int(y[dark.argmax()])
+    # Follow that line to both sides.
+    top, n = seed - 90, min(seed + 90, tall - 2 * STEP) - seed + 90
+    k = means(strips(light, COLUMNS)[:, top - STEP:top + n + STEP])
+    dark = np.clip(k[:, :n] - k[:, STEP:STEP + n], 0, 40) - 0.03 * np.abs(np.arange(n) - 90)
+    line = best_line(dark, 6, 0.4)
+    dark, base = dark[np.arange(len(line)), line], top + line
+    # The container ends where the dark line or the yellow above it does.
+    near = np.array([np.median(c[b - 34:b - 8]) for c, b in zip(strips(yellow, COLUMNS), base)])
+    core = slice(MIDDLE - 6, MIDDLE + 7)
+    good = (dark > 0.3 * np.median(dark[core])) & (near > 0.6 * np.median(near[core]))
+
+    def end(step):
+        i = last = MIDDLE
+        while 0 <= i < len(good) and abs(i - last) <= 3:
+            if good[i]:
+                last = i
+            i += step
+        return last
+    first, last = end(-1), end(1)
+    trim = max(1, round((last - first) * 0.07))  # the sides of a container bend the light
+    first, last = first + trim, last - trim
+    return {"first": first, "last": last, "base": base[first:last + 1].tolist()} if last - first >= 11 else None
 
 
-def top(path, how, columns, rows):
-    """The row where the starter starts, or None."""
-    brown = browns(path, columns, rows)
-    found = None if brown is None else (whole_top if how == "whole" else strip_top)(brown)
-    return None if found is None else rows[0] + found
+def clear_share(score, line, yellow, base):
+    """The share of columns where the surface stands out."""
+    own = np.median([np.median(c[b - 34:b - 10]) for c, b in zip(yellow, base)])
+    return float((score[np.arange(len(line)), line] >= CLEAR * own).mean())
+
+
+def first_surface(yellow, base):
+    """The starter's surface, one row per column, and the share of columns where it's clear."""
+    k = means(yellow)
+    step = k[:, STEP:] - k[:, :-STEP]  # column i, row STEP + n
+    score = np.full(step.shape, -30.0)
+    high = 200
+    for i, bottom in enumerate(base):
+        low = bottom - STEP - 4
+        if low - high < 2:
+            continue
+        here = step[i, high - STEP:low - STEP]
+        starter = np.median(yellow[i, bottom - 34:bottom - 10])
+        least = np.minimum.accumulate(k[i, high:low][::-1])[::-1]
+        solid = 2 * (least - (1 - SOLID) * k[i, high - STEP:low - STEP] - SOLID * starter) + 6
+        # A clear step to starter further down means this one is only a smear.
+        lower = np.maximum.accumulate(np.concatenate([here[STEP:], np.full(STEP, -9)])[::-1][:len(here)])[::-1]
+        score[i, high - STEP:low - STEP] = np.clip(np.minimum(here, solid) - 1.5 * np.maximum(0, lower - 0.45 * np.maximum(here, 8)), -8, 25)
+    line = best_line(score, STEEP, 0.25)
+    return STEP + line, clear_share(score, line, yellow, base)
+
+
+def next_surface(yellow, base, before, minutes):
+    """The same, followed from the surface in the photo before this one, `minutes` earlier."""
+    k = means(yellow, BAND)
+    step = k[:, BAND:] - k[:, :-BAND]
+    score = np.full(step.shape, -30.0)
+    near = round(min(40, max(10, FAST * minutes)))
+    for i, bottom in enumerate(base):
+        high, low = max(200, int(before[i]) - near), min(bottom - STEP - 4, int(before[i]) + near + 1)
+        if low - high >= 2:
+            score[i, high - BAND:low - BAND] = np.clip(step[i, high - BAND:low - BAND], -8, 25)
+    line = best_line(score, STEEP, 0.25)
+    return BAND + line, clear_share(score, line, yellow, base)
+
+
+def taken(name):
+    """When a photo was taken, from its name, or None."""
+    try:
+        return datetime.strptime(name[:15], "%Y%m%d-%H%M%S")
+    except ValueError:
+        return None
+
+
+def still_there(light, columns, base):
+    """How dark the line under the container is. Gone means the container is too, or it moved."""
+    k = means(strips(light, columns))
+    return float(np.median([max(k[i, b - STEP + d] - k[i, b + d] for d in range(-6, 7)) for i, b in enumerate(base)]))
+
+
+def find_sticker(img):
+    """(pixels per mm, its left and right edge), or None."""
+    if not hasattr(cv2, "aruco"):
+        return None
+    marks = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if hasattr(cv2.aruco, "ArucoDetector"):
+        corners, ids, _ = cv2.aruco.ArucoDetector(marks, cv2.aruco.DetectorParameters()).detectMarkers(gray)
+    else:
+        corners, ids, _ = cv2.aruco.detectMarkers(gray, marks, parameters=cv2.aruco.DetectorParameters_create())
+    for c, n in zip(corners, [] if ids is None else ids.ravel()):
+        if n == 0:
+            c = c[0]
+            # Its height: on a round jar the width looks narrower than it is.
+            side = (np.linalg.norm(c[0] - c[3]) + np.linalg.norm(c[1] - c[2])) / 2
+            return float(side) / STICKER_MM, float(c[:, 0].min()), float(c[:, 0].max())
+    return None
 
 
 def measure(folder):
-    out = folder / "rise.csv"
-    how, columns, rows, px_per_mm = jar(folder.resolve().name)
-    tops = {}
-    if out.exists():
+    out, kept = folder / "rise.csv", folder / "jar.json"
+    heights, jar = {}, {}
+    if kept.exists():
+        jar = json.loads(kept.read_text())
+    if out.exists() and "line" in jar:
         with out.open(newline="") as f:
-            tops = {r["photo"]: float(r["top"]) if r["top"] else None for r in csv.DictReader(f)}
+            heights = {r["photo"]: float(r["height"]) if r["height"] else None for r in csv.DictReader(f)}
     names = sorted(p.name for p in folder.glob("*.jpg"))
     for name in names:
-        if name not in tops:
-            tops[name] = top(folder / name, how, columns, rows)
-    good, last = {}, None
-    for name in names:
-        t = tops[name]
-        if t is not None and (last is None or abs(t - last) <= LEAP * px_per_mm):
-            good[name] = last = t
+        if name in heights:
+            continue
+        heights[name] = None
+        photo = load(folder / name)
+        if photo is None:
+            continue
+        light, yellow, img = photo
+        if "line" not in jar:
+            sticker = find_sticker(img)
+            for by in ("yellow", "light"):
+                shade = tone(light, yellow, by)
+                # Brightness is easier to mistake for something else, so it has to be clearer.
+                found = find_jar(light, shade, 10 if by == "yellow" else 25)
+                if not found:
+                    continue
+                columns = COLUMNS[found["first"]:found["last"] + 1]
+                base = np.array(found["base"])
+                if sticker:
+                    edge = 0.3 * STICKER_MM * sticker[0]
+                    beside = (columns + COL < sticker[1] - edge) | (columns > sticker[2] + edge)
+                    columns, base = columns[beside], base[beside]
+                    if len(columns) < 12:
+                        continue
+                line, clear = first_surface(strips(shade, columns), base)
+                if clear >= 0.4:
+                    break
+            else:
+                continue
+            if sticker:
+                jar["px_per_mm"] = round(sticker[0], 2)
+            jar.update(photo=name, by=by, columns=columns.tolist(), base=base.tolist(), dark=round(still_there(light, columns, base), 1))
+        else:
+            columns, base = np.array(jar["columns"]), np.array(jar["base"])
+            # Half as dark still counts, because the light changes from day to night.
+            if still_there(light, columns, base) < 0.35 * jar["dark"]:
+                continue
+            now, last = taken(name), taken(jar["last"])
+            minutes = (now - last).total_seconds() / 60 if now and last else 15
+            line, clear = next_surface(strips(tone(light, yellow, jar["by"]), columns), base, jar["line"], minutes)
+            if clear < 0.3:
+                continue
+        jar["line"], jar["last"] = line.tolist(), name
+        heights[name] = round(float((base - line).mean()), 1)
+    # The middle of up to five neighbors, because now and then one photo is a little off.
     smooth = {}
     for i, name in enumerate(names):
-        if name in good:
-            smooth[name] = float(np.median([good[n] for n in names[max(0, i - 2):i + 3] if n in good]))
-    # Rows count downwards, so the lowest point is the highest row.
+        if heights[name] is not None:
+            smooth[name] = float(np.median([heights[n] for n in names[max(0, i - 2):i + 3] if heights[n] is not None]))
     start = began = None
-    for name, t in smooth.items():
-        if start is None or t >= start:
-            start, began = t, name
-        elif start - t >= SETTLED * px_per_mm:
+    for name, h in smooth.items():
+        if start is None or h <= start:
+            start, began = h, name
+        elif h - start >= SETTLED * start:
             break
+    scale = jar.get("px_per_mm")
     part = out.with_suffix(".part")
     with part.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["photo", "top", "mm"])
+        w.writerow(["photo", "height", "pct", "mm"])
         for name in names:
-            t = tops[name]
-            mm = "" if name not in smooth else 0.0 if name <= began else round((start - smooth[name]) / px_per_mm, 1)
-            w.writerow([name, "" if t is None else t, mm])
+            up = None if name not in smooth else 0.0 if name <= began else smooth[name] - start
+            w.writerow([name, "" if heights[name] is None else heights[name],
+                        "" if up is None else round(100 * up / start, 1), "" if up is None or not scale else round(up / scale, 1)])
     os.replace(part, out)
+    if jar:
+        part = kept.with_suffix(".part")
+        part.write_text(json.dumps(jar))
+        os.replace(part, kept)
 
 
 if __name__ == "__main__":

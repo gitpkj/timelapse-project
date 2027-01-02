@@ -96,9 +96,9 @@ def new_rises(since):
         if not RUN.match(run.name) or not (run / "rise.csv").exists():
             continue
         with (run / "rise.csv").open(newline="") as f:
-            rows = [(time.mktime(time.strptime(r["photo"][:15], "%Y%m%d-%H%M%S")), r["mm"]) for r in csv.DictReader(f)]
+            rows = [(time.mktime(time.strptime(r["photo"][:15], "%Y%m%d-%H%M%S")), r) for r in csv.DictReader(f)]
         if any(t > since for t, _ in rows):
-            found += [(t, {"at": iso(t), "mm": float(mm) if mm else None}) for t, mm in rows]
+            found += [(t, {"at": iso(t), **{k: float(r[k]) if r.get(k) else None for k in ("pct", "mm")}}) for t, r in rows]
     return sorted(found, key=lambda r: r[0])
 
 

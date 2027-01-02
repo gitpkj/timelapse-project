@@ -4,7 +4,7 @@ Watches a jar of sourdough starter rise. A laser on the lid measures how far awa
 
 The first version, from December 2024, used an Arduino Uno and a camera. The current one started in December 2026 and swaps the Uno for an ESP32, which adds the laser and sends its readings over Wi-Fi. It still uses the Raspberry Pi and camera.
 
-**Status, January 1, 2027:** the rise now comes from the photos (`pi/level.py`). The laser followed the first full rise, then missed most of the second one, and why isn't known yet. Its readings are still saved.
+**Status, January 1, 2027:** the rise now comes from the photos (`pi/level.py`), in any see-through container, with nothing to measure or set up. It shows as a percent: 100% means doubled. The laser followed the first full rise, then missed most of the second one, and why isn't known yet. Its readings are still saved.
 
 **Laser tip:** peel the tiny yellow film off the sensor first. With it on, ours read about 30 mm too far.
 
@@ -13,6 +13,9 @@ The first version, from December 2024, used an Arduino Uno and a camera. The cur
 1. The ESP32 reads the sensors once a minute. For distance it takes nine readings and keeps the middle one.
 2. It sends the numbers to the Raspberry Pi over home Wi-Fi.
 3. The Pi saves them to `readings.csv`, runs the camera and serves the phone page.
+4. After each photo, the Pi finds the starter's surface in it and works out how far it has risen.
+
+The camera and the Pi are enough for the rise. The ESP32 and its sensors add temperature, humidity and the laser.
 
 The two boards don't need a cable between them. Each one just needs its own USB power.
 
@@ -24,7 +27,9 @@ The two boards don't need a cable between them. Each one just needs its own USB 
 | `esp32/starter_sensor/` | The program that runs on the ESP32 |
 | `esp32/tests/` | Small programs for testing one sensor at a time over USB |
 | `pi/` | The Pi's camera app and phone page |
-| `pi/sender.py` | Optional: sends photos and readings to your own web endpoint, so you can look from outside home |
+| `pi/level.py` | Measures the rise from the photos |
+| `pi/sticker.pdf` | Optional: a page of stickers to print, for the rise in millimeters |
+| `pi/sender.py` | Measures each new photo, and optionally sends photos and readings to your own web endpoint, so you can look from outside home |
 | `scripts/` | Measure starter height, count bubbles and make a video with graphs |
 | `images/`, `processed_images/` | Example photos from December 25, 2024, before and after processing |
 | `data_log.csv`, `combined_starter_data.csv` | The data that goes with those photos |
@@ -74,6 +79,28 @@ Then open `http://raspberrypi.local:8080` on a phone that's on the same Wi-Fi.
 
 The Pi has no clock battery. After a restart it shows new readings right away, but it doesn't save them until it has the right time.
 
+## The rise
+
+`level.py` needs OpenCV and NumPy:
+
+```bash
+sudo apt install python3-opencv python3-numpy
+cp pi/level.py pi/sender.py /home/pi/starter/
+python3 /home/pi/starter/level.py /home/pi/starter/runs/20270101-111942
+```
+
+Use the name of your own run. It writes `rise.csv` in that folder, and the phone page shows it. `sender.py` runs it after every photo, but it's written to send to a web endpoint of your own (`STARTER_URL` in `starter-sender.service`). Without one, run `level.py` by hand or from cron. A photo takes a Pi Zero 2 W about 2 seconds.
+
+What it needs from you:
+
+- Put the container in the middle of the photo, with its bottom in view.
+- Don't move the camera or the container during a run. Start a new run for a new jar.
+- Wipe the glass above the starter. Thick smears can throw it off for a while.
+
+It looks for starter that's yellower than the glass above it, or brighter in a dark room. So far it has been tried on three containers: two round glass jars and a square plastic one.
+
+**Millimeters (optional):** print `pi/sticker.pdf` at 100% and check that a black square is 20 mm wide. Cut one out with its white border and stick it upright and flat on the front of the container, facing the camera, off to one side and above where the starter will reach. It has to be there in the run's first photo. This part has only been tested on photos with the square added by computer, not yet with a printed one. To make the page again, run `python3 sticker.py`, which needs Pillow too.
+
 ## Set up the ESP32
 
 1. In `esp32/starter_sensor/`, copy `secrets.example.h` to `secrets.h` and type in your Wi-Fi name and password. Make up an update password too. It has to be a 2.4 GHz network. Git ignores `secrets.h`, so it stays on your computer.
@@ -83,7 +110,7 @@ The Pi has no clock battery. After a restart it shows new readings right away, b
 
 The Serial Monitor at 115200 should say "Sent to the Pi".
 
-## Measure the photos
+## The first version's measuring scripts
 
 These scripts are from the first version and run on the example photos. They haven't been connected to the new laser readings or the new photo folders yet.
 

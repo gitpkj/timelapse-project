@@ -213,17 +213,18 @@ def read_fed(run):
 
 
 def photo_rises(run):
-    """{photo name: mm risen since the run's first photo}, measured from the photos by level.py."""
+    """{photo name: (percent, mm)} risen since the run's start, measured from the photos by level.py.
+    mm is None when the scale isn't known."""
     try:
         with (RUNS / run / "rise.csv").open(newline="") as f:
-            return {r["photo"]: float(r["mm"]) for r in csv.DictReader(f) if r["mm"]}
+            return {r["photo"]: (float(r["pct"]), float(r["mm"]) if r["mm"] else None) for r in csv.DictReader(f) if r["pct"]}
     except (OSError, KeyError, TypeError, ValueError):
         return {}
 
 
 def photo_readings(run):
     """The saved reading closest to each photo, in photo order, or None if there's none within 3 minutes.
-    rise_mm comes from the photos, not the laser, which missed most of the 2027-01-01 rise."""
+    rise_pct and rise_mm come from the photos, not the laser, which missed most of the 2027-01-01 rise."""
     taken = []
     for name in photos(run):
         try:
@@ -262,7 +263,8 @@ def photo_readings(run):
             out.append(None)
             continue
         reading = near[1] if close else {"distance_mm": None, "temperature_f": None, "humidity": None}
-        out.append(dict(reading, rise_mm=None if rise is None else int((rise + 0.5) // 1)))
+        pct, mm = (None if v is None else int((v + 0.5) // 1) for v in rise or (None, None))
+        out.append(dict(reading, rise_pct=pct, rise_mm=mm))
     return out
 
 

@@ -81,7 +81,7 @@ function draw(){
   const key=run+"|"+n,loaded=past.key==key&&past.list,q=loaded&&loaded[i],quiet=s.reading&&s.reading.age>600&&s.reading.age;
   if(run&&past.key!=key)readings(run,key);
   $("sensor").hidden=playing||!r||!stamp(r.photos[i]);
-  if(!$("sensor").hidden){const rise=q&&q.rise_mm!==null?Object.assign(document.createElement("b"),{textContent:risen(q.rise_mm)}):"";
+  if(!$("sensor").hidden){const rise=q&&q.rise_pct!==null?Object.assign(document.createElement("b"),{textContent:risen(q.rise_pct,q.rise_mm)}):"";
     $("sensor").replaceChildren(rise,q?rest(q):loaded?"No readings for this photo":"Loading…");
     if(at===null&&s.on&&s.run==run&&quiet)$("sensor").replaceChildren(`Sensors: nothing for ${quiet<7200?Math.round(quiet/60)+" minutes":Math.round(quiet/3600)+" hours"}`)}
   const real=r&&/^\d{8}-/.test(r.name);$("fed").hidden=!real||editing!==null;
@@ -97,9 +97,9 @@ const fedWords=f=>{const g=grams(f);return g.length?`Fed ${f.about?"about ":""}$
 function openForm(name){editing=name;const f=name&&cur().fed||{},F=$("form");for(const k of["starter_g","water_g","flour_g"])F.elements[k].value=f[k]??"";F.elements.about.checked=!!f.about;
   F.children[0].textContent=name?"Change the amounts":"New batch";F.children[1].textContent=name?label(cur()):"Put the jar back in the box first. This takes the first photo, and the rise counts from it.";
   $("ok").textContent=name?"Save":"Start batch";draw();F.scrollIntoView({block:"nearest"})}
-const risen=mm=>mm<0?`Down ${-mm} mm`:`Risen ${mm} mm`;
+const risen=(pct,mm)=>(pct<0?`Down ${-pct}%`:`Up ${pct}%`)+(mm===null?"":` (${Math.abs(mm)} mm)`);
 const rest=q=>[q.temperature_f===null?null:`${Math.round(q.temperature_f)}°F`,q.humidity===null?null:`${Math.round(q.humidity)}% humidity`].filter(Boolean).join(" · ")||"No temperature";
-async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw();const z=list[list.length-1];if(s.on&&s.run==name&&!(z&&z.rise_mm!==null))setTimeout(()=>{if(past.key==key)past.key=""},15000)}}catch(e){if(past.key==key)past.key=""}}
+async function readings(name,key){past={key,list:null};try{const r=await fetch("/readings/"+name);if(!r.ok)throw 0;const list=await r.json();if(past.key==key){past.list=list;draw();const z=list[list.length-1];if(s.on&&s.run==name&&!(z&&z.rise_pct!==null))setTimeout(()=>{if(past.key==key)past.key=""},15000)}}catch(e){if(past.key==key)past.key=""}}
 async function load(){try{const r=await fetch("/status");if(!r.ok)throw 0;s=await r.json();draw()}catch(e){$("state").className="bad";$("state").textContent="Can't reach the Pi. Is it on, and are you on your home Wi-Fi?"}}
 async function post(path,body){busy=true;if(s)draw();let bad=null;try{const r=await fetch(path,{method:"POST",headers:{"X-Starter":"1"},body:JSON.stringify(body||{})});const j=await r.json();if(r.ok)s=j;else bad=j.error}catch(e){bad="Can't reach the Pi"}busy=false;if(s)draw();if(bad){$("state").className="bad";$("state").textContent=bad}return !bad}
 $("scrub").oninput=e=>{playing=false;const n=cur().photos.length,v=+e.target.value;at=v==n-1?null:v;draw()};
